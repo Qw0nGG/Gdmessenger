@@ -1,33 +1,54 @@
-# Gradle files
+```gitignore
+# Android Studio
+.idea/
+*.iml
+.idea/**/workspace.xml
+.idea/**/tasks.xml
+.idea/**/usage.statistics.xml
+.idea/**/dictionaries/
+
+# Gradle
 .gradle/
 build/
+**/build/
 
-# Local configuration file (sdk path, etc)
+# Local Android SDK
 local.properties
 
-# Log/OS Files
-*.log
-
-# Android Studio generated files and folders
-captures/
-.externalNativeBuild/
-.cxx/
+# Android build outputs
 *.apk
-output.json
+*.aab
+*.ap_
+*.dex
 
-# IntelliJ
-*.iml
-.idea/
-misc.xml
-deploymentTargetDropDown.xml
-render.experimental.xml
-
-# Keystore files
+# Signing keys — NEVER commit these
 *.jks
 *.keystore
+keystore.properties
+key.properties
 
-# Google Services (e.g. APIs or Firebase)
-google-services.json
+# Native build
+.cxx/
+.externalNativeBuild/
 
-# Android Profiling
-*.hprof
+# Kotlin
+.kotlin/
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Temporary files
+*.tmp
+*.temp
+*.swp
+*.bak
+
+# Crash dumps
+hs_err_pid*
+replay_pid*
+```

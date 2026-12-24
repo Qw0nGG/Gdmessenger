@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,11 +23,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -53,11 +56,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -88,6 +94,7 @@ import com.gdmessenger.alpha.data.GdUserSearch
 import com.gdmessenger.alpha.data.GdLegacyMessage
 import com.gdmessenger.alpha.data.GdProtocol
 import com.gdmessenger.alpha.data.SessionStore
+import com.gdmessenger.alpha.data.MessageEncryption
 import com.gdmessenger.alpha.notifications.MessageNotifications
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -326,6 +333,19 @@ private fun MessengerRoot() {
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    val securityPrefs = remember { context.getSharedPreferences("message_security", android.content.Context.MODE_PRIVATE) }
+    var encryptionDefault by remember { mutableStateOf(securityPrefs.getBoolean("default_enabled", false)) }
+    var encryptionRevision by remember { mutableStateOf(0) }
+    val encryptionEnabledForThread = remember(selectedThread?.id, encryptionDefault, encryptionRevision) {
+        selectedThread?.let { thread ->
+            val key = "thread_${thread.id}"
+            if (securityPrefs.contains(key)) securityPrefs.getBoolean(key, false) else encryptionDefault
+        } ?: false
+    }
+    val gifPrefs = remember { context.getSharedPreferences("gif_providers", android.content.Context.MODE_PRIVATE) }
+    var gifCredentialsRevision by remember { mutableStateOf(0) }
+    val giphyApiKey = remember(gifCredentialsRevision) { gifPrefs.getString("giphy_api_key", "").orEmpty() }
+    val klipyAppKey = remember(gifCredentialsRevision) { gifPrefs.getString("klipy_app_key", "").orEmpty() }
 
     LaunchedEffect(Unit) {
         val prefs = context.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE)
@@ -578,6 +598,18 @@ private fun MessengerRoot() {
                 info = info,
                 showDiagnostics = showDiagnostics,
                 rawResponse = rawMessageResponse,
+                encryptionEnabled = encryptionEnabledForThread,
+                giphyApiKey = giphyApiKey,
+                klipyAppKey = klipyAppKey,
+                onToggleEncryption = {
+                    val threadId = selectedThread!!.id
+                    val key = "thread_$threadId"
+                    val next = !encryptionEnabledForThread
+                    securityPrefs.edit().putBoolean(key, next).apply()
+                    encryptionRevision++
+                    info = if (next) tr("Шифрование включено для этого чата", "Encryption enabled for this chat") else tr("Шифрование выключено для этого чата", "Encryption disabled for this chat")
+                },
+                onOpenThread = { threadId -> loadThreads(current, threadId) },
                 onBack = {
                     selectedThread = null
                     error = null
@@ -703,7 +735,12 @@ private fun MessengerRoot() {
                             sending = true
                             error = null
                             try {
-                                val response = api.sendMessage(current, selectedThread!!.id, text)
+                                val outgoingText = if (encryptionEnabledForThread) MessageEncryption.encrypt(text) else text
+                                if (outgoingText.length > 500) {
+                                    error = tr("После шифрования сообщение превышает лимит Geometry Dash в 500 символов. Сократи текст.", "The encrypted message exceeds Geometry Dash's 500-character limit. Shorten it.")
+                                    return@launch
+                                }
+                                val response = api.sendMessage(current, selectedThread!!.id, outgoingText)
                                 draft = ""
                                 info = tr("Ответ сервера на отправку: ${response.take(240)}", "Server response to send: ${response.take(240)}")
                                 // Refresh immediately; the regular poll remains as a fallback.
@@ -999,13 +1036,23 @@ private fun ThreadListScreen(
             },
         )
     }
-    if (settingsOpen) SettingsDialog(onDismiss = { settingsOpen = false }, onLogout = onLogout)
+    if (settingsOpen) SettingsDialog(
+        onDismiss = { settingsOpen = false },
+        onLogout = onLogout,
+        encryptionDefault = encryptionDefault,
+        onSaveEncryptionDefault = { value -> encryptionDefault = value; encryptionRevision++ },
+        onGifKeysSaved = { giphy, klipy ->
+            gifPrefs.edit().putString("giphy_api_key", giphy).putString("klipy_app_key", klipy).apply()
+            gifCredentialsRevision++
+        },
+    )
     if (legacyOpen) LegacyMessengerDialog(api = api, session = session, onDismiss = { legacyOpen = false })
     if (newChatOpen) {
         NewChatDialog(
             api = api,
             session = session,
             initialQuery = newChatInitialQuery,
+            encryptFirstMessage = encryptionDefault,
             onDismiss = { newChatOpen = false; newChatInitialQuery = "" },
             onCreated = { threadId -> newChatOpen = false; newChatInitialQuery = ""; onNewChatCreated(threadId) },
         )
@@ -1085,13 +1132,23 @@ private fun FriendsDialog(
 }
 
 @Composable
-private fun SettingsDialog(onDismiss: () -> Unit, onLogout: () -> Unit) {
+private fun SettingsDialog(
+    onDismiss: () -> Unit,
+    onLogout: () -> Unit,
+    encryptionDefault: Boolean,
+    onSaveEncryptionDefault: (Boolean) -> Unit,
+    onGifKeysSaved: (String, String) -> Unit,
+) {
     val context = LocalContext.current
     var logoutConfirmOpen by remember { mutableStateOf(false) }
     var creditsOpen by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE) }
     var dark by remember { mutableStateOf(prefs.getBoolean("dark", true)) }
     var language by remember { mutableStateOf(prefs.getString("language", "ru") ?: "ru") }
+    var encryptNewChats by remember { mutableStateOf(encryptionDefault) }
+    val gifPrefs = remember { context.getSharedPreferences("gif_providers", android.content.Context.MODE_PRIVATE) }
+    var giphyKey by remember { mutableStateOf(gifPrefs.getString("giphy_api_key", "") ?: "") }
+    var klipyKey by remember { mutableStateOf(gifPrefs.getString("klipy_app_key", "") ?: "") }
     val accents = listOf(0xFF42D7F5L to "Cyan", 0xFF8A7CFFL to "Violet", 0xFF67D391L to "Green", 0xFFFFB454L to "Orange", 0xFFFF7195L to "Pink")
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1117,6 +1174,38 @@ private fun SettingsDialog(onDismiss: () -> Unit, onLogout: () -> Unit) {
                 }
                 Text(tr("Язык применяется после сохранения.", "Language changes apply after saving."), color = Muted, fontSize = 11.sp)
                 Divider(color = Color(0xFF344354))
+                Text(tr("Шифрование сообщений", "Message encryption"), fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = encryptNewChats, onCheckedChange = { encryptNewChats = it })
+                    Text(tr("Включать шифрование по умолчанию в чатах без отдельной настройки", "Enable encryption by default in chats without an override"), fontSize = 12.sp)
+                }
+                Text(tr("Шифрование использует общий ключ GD Messenger. Оно совместимо только с клиентами, поддерживающими этот формат.", "Encryption uses the shared GD Messenger key. It works only with clients supporting this format."), color = Muted, fontSize = 10.sp)
+                Divider(color = Color(0xFF344354))
+                Text(tr("GIF-провайдеры", "GIF providers"), fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = giphyKey,
+                    onValueChange = { giphyKey = it.trim() },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("GIPHY API key") },
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                OutlinedButton(onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developers.giphy.com/dashboard/"))) }
+                }, modifier = Modifier.fillMaxWidth()) { Text(tr("Получить GIPHY API key", "Get a GIPHY API key")) }
+                OutlinedTextField(
+                    value = klipyKey,
+                    onValueChange = { klipyKey = it.trim() },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("KLIPY app key") },
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                OutlinedButton(onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://partner.klipy.com/"))) }
+                }, modifier = Modifier.fillMaxWidth()) { Text(tr("Получить KLIPY app key", "Get a KLIPY app key")) }
+                Text(tr("Ключи API сохраняются на устройстве. Провайдеры будут доступны после добавления соответствующих ключей.", "API keys are stored on this device. Providers become available after their keys are added."), color = Muted, fontSize = 10.sp)
+                Divider(color = Color(0xFF344354))
                 OutlinedButton(onClick = { creditsOpen = true }, modifier = Modifier.fillMaxWidth()) {
                     Text(tr("О приложении и авторе · Credits", "About & Credits"), color = Accent)
                 }
@@ -1132,6 +1221,8 @@ private fun SettingsDialog(onDismiss: () -> Unit, onLogout: () -> Unit) {
                 PanelBackground = if (dark) Color(0xFF1A2330) else Color.White
                 Muted = if (dark) Color(0xFF9BAABD) else Color(0xFF596579)
                 prefs.edit().putBoolean("dark", dark).putString("language", language).apply()
+                onSaveEncryptionDefault(encryptNewChats)
+                onGifKeysSaved(giphyKey, klipyKey)
                 onDismiss()
             }) { Text(tr("Сохранить", "Save")) }
         },
@@ -1267,6 +1358,7 @@ private fun NewChatDialog(
     api: GdApi,
     session: AccountSession,
     initialQuery: String = "",
+    encryptFirstMessage: Boolean = false,
     onDismiss: () -> Unit,
     onCreated: (Long) -> Unit,
 ) {
@@ -1395,13 +1487,20 @@ private fun NewChatDialog(
                             scope.launch {
                                 busy = true; error = null
                                 try {
-                                    val created = api.createDirectMessage(session, user.accountId, firstMessage.trim())
+                                    val firstMessageText = firstMessage.trim()
+                                    val outgoingFirstMessage = if (encryptFirstMessage) MessageEncryption.encrypt(firstMessageText) else firstMessageText
+                                    if (outgoingFirstMessage.length > 500) {
+                                        error = tr("Зашифрованное первое сообщение превышает лимит 500 символов. Сократи текст.", "The encrypted first message exceeds the 500-character limit. Shorten it.")
+                                        return@launch
+                                    }
+                                    val created = api.createDirectMessage(session, user.accountId, outgoingFirstMessage)
                                     onCreated(created.first)
                                 } catch (e: Exception) { error = e.message ?: tr("Не удалось начать чат.", "Could not start chat.") }
                                 finally { busy = false }
                             }
                         },
-                        enabled = !busy && firstMessage.isNotBlank() && user.accountId != session.accountId && canMessage,
+                        enabled = !busy && firstMessage.isNotBlank() && user.accountId != session.accountId && canMessage &&
+                            (!encryptFirstMessage || MessageEncryption.estimatedEncryptedLength(firstMessage.trim()) <= 500),
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(if (busy) tr("Создание…", "Creating…") else tr("Начать чат", "Start chat")) }
                 }
@@ -1427,7 +1526,12 @@ private fun ConversationScreen(
     info: String?,
     showDiagnostics: Boolean,
     rawResponse: String,
+    encryptionEnabled: Boolean,
+    giphyApiKey: String,
+    klipyAppKey: String,
+    onToggleEncryption: () -> Unit,
     onBack: () -> Unit,
+    onOpenThread: (Long) -> Unit,
     onRefresh: () -> Unit,
     onGroupUpdated: () -> Unit,
     onDeleteMessage: (Long) -> Unit,
@@ -1441,15 +1545,65 @@ private fun ConversationScreen(
     onSend: () -> Unit,
 ) {
     var emotePickerOpen by remember { mutableStateOf(false) }
+    var gifPickerOpen by remember { mutableStateOf(false) }
     var groupDialogOpen by remember { mutableStateOf(false) }
-    var deleteTarget by remember { mutableStateOf<GdMessage?>(null) }
-    var reportTarget by remember { mutableStateOf<GdMessage?>(null) }
-    var reportTargetName by remember { mutableStateOf("") }
     var searchText by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
     var dateQuery by remember { mutableStateOf("") }
+    val visibleMessages = remember(messages, searchText, dateQuery) {
+        messages.filter { message ->
+            val displayText = MessageEncryption.decryptOrOriginal(message.text)
+            val textOk = searchText.isBlank() || displayText.contains(searchText, ignoreCase = true)
+            val dateOk = dateQuery.isBlank() || runCatching {
+                val day = java.time.Instant.ofEpochSecond(message.timestamp ?: 0L)
+                    .atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+                day == dateQuery.trim()
+            }.getOrDefault(false)
+            textOk && dateOk
+        }
+    }
+    val messageListState = rememberLazyListState()
+    val messageScrollScope = rememberCoroutineScope()
+    var isAtBottom by remember(thread.id) { mutableStateOf(true) }
+    var showJumpToLatest by remember(thread.id) { mutableStateOf(false) }
+    LaunchedEffect(messageListState, thread.id) {
+        snapshotFlow {
+            val layout = messageListState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            layout.totalItemsCount == 0 || lastVisible >= layout.totalItemsCount - 1
+        }.collect { atBottom ->
+            isAtBottom = atBottom
+            if (atBottom) showJumpToLatest = false
+        }
+    }
+    LaunchedEffect(thread.id, visibleMessages.size, visibleMessages.lastOrNull()?.id, searchText, dateQuery) {
+        if (searchText.isNotBlank() || dateQuery.isNotBlank()) {
+            showJumpToLatest = false
+        } else if (visibleMessages.isNotEmpty()) {
+            if (isAtBottom || messageListState.layoutInfo.totalItemsCount == 0) {
+                messageListState.animateScrollToItem(visibleMessages.lastIndex)
+                showJumpToLatest = false
+            } else {
+                showJumpToLatest = true
+            }
+        }
+    }
+    var deleteTarget by remember { mutableStateOf<GdMessage?>(null) }
+    var reportTarget by remember { mutableStateOf<GdMessage?>(null) }
+    var reportTargetName by remember { mutableStateOf("") }
     var actionDialog by remember { mutableStateOf("") }
     var actionsMenuOpen by remember { mutableStateOf(false) }
+    var messageActionTarget by remember { mutableStateOf<GdMessage?>(null) }
+    var forwardTarget by remember { mutableStateOf<GdMessage?>(null) }
+    var forwardThreads by remember { mutableStateOf<List<GdThread>>(emptyList()) }
+    var forwardLoading by remember { mutableStateOf(false) }
+    var forwardError by remember { mutableStateOf<String?>(null) }
+    var dmQuery by remember { mutableStateOf<String?>(null) }
+    var dmFriendPrompt by remember { mutableStateOf<GdUserSearch?>(null) }
+    var dmPromptBusy by remember { mutableStateOf(false) }
+    var dmPromptError by remember { mutableStateOf<String?>(null) }
+    val clipboard = LocalClipboardManager.current
+    val actionScope = rememberCoroutineScope()
     var senderNames by remember(thread.id) { mutableStateOf<Map<Long, String>>(emptyMap()) }
     val emoteCount = remember(draft) { countGdEmoteTokens(draft) }
     val groupOwnerId = thread.rawFields.getOrNull(9)?.toLongOrNull() ?: 0L
@@ -1470,7 +1624,7 @@ private fun ConversationScreen(
             Column(Modifier.weight(1f)) {
                 Text(localizedThreadTitle(thread.title), fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(
-                    "${if (thread.isDm) tr("Личный чат", "Direct message") else tr("Групповой чат", "Group chat")} · ID ${thread.id}",
+                    "${if (thread.isDm) tr("Личный чат", "Direct message") else tr("Групповой чат", "Group chat")} · ID ${thread.id}${if (encryptionEnabled) " · 🔒" else ""}",
                     color = Muted,
                     fontSize = 11.sp,
                 )
@@ -1480,6 +1634,10 @@ private fun ConversationScreen(
             Box {
                 TextButton(onClick = { actionsMenuOpen = true }) { Text("⋮", color = Accent, fontSize = 22.sp) }
                 DropdownMenu(expanded = actionsMenuOpen, onDismissRequest = { actionsMenuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (encryptionEnabled) tr("🔓 Выключить шифрование", "🔓 Disable encryption") else tr("🔒 Включить шифрование", "🔒 Enable encryption")) },
+                        onClick = { actionsMenuOpen = false; onToggleEncryption() },
+                    )
                     DropdownMenuItem(
                         text = { Text(if (searchOpen) tr("Скрыть поиск сообщений", "Hide message search") else tr("Поиск сообщений", "Search messages")) },
                         onClick = {
@@ -1543,20 +1701,19 @@ private fun ConversationScreen(
                     Spacer(Modifier.height(10.dp))
                 }
             }
+        } else if (visibleMessages.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(tr("Сообщения не найдены.", "No matching messages."), color = Muted)
+            }
         } else {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                state = messageListState,
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(messages.filter { message ->
-                    val textOk = searchText.isBlank() || message.text.contains(searchText, ignoreCase = true)
-                    val dateOk = dateQuery.isBlank() || runCatching {
-                        val day = java.time.Instant.ofEpochSecond(message.timestamp ?: 0L).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
-                        day == dateQuery.trim()
-                    }.getOrDefault(false)
-                    textOk && dateOk
-                }, key = { it.id }) { message ->
+                items(visibleMessages, key = { it.id }) { message ->
                     val isMine = message.senderId == session.accountId
                     val isSystemMessage = message.isSystem || message.senderId == 0L
                     val senderLabel = when {
@@ -1573,7 +1730,7 @@ private fun ConversationScreen(
                             ) {
                                 Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(tr("СИСТЕМА", "SYSTEM"), color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                    GdMessageText(if (isSystemMessage) localizeUiMessage(message.text) else message.text)
+                                    GdMessageContent(if (isSystemMessage) localizeUiMessage(MessageEncryption.decryptOrOriginal(message.text)) else MessageEncryption.decryptOrOriginal(message.text), giphyApiKey, klipyAppKey)
                                 }
                             }
                         }
@@ -1583,7 +1740,10 @@ private fun ConversationScreen(
                             horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
                         ) {
                             Card(
-                                modifier = Modifier.fillMaxWidth(0.82f).widthIn(max = 420.dp),
+                                modifier = Modifier.fillMaxWidth(0.82f).widthIn(max = 420.dp).combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { messageActionTarget = message },
+                                ),
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (isMine) Color(0xFF174354) else PanelBackground,
                                 ),
@@ -1592,29 +1752,24 @@ private fun ConversationScreen(
                                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
                                     Text(senderLabel, color = if (isMine) Accent else Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.height(4.dp))
-                                    GdMessageText(message.text)
-                                    if (!isMine && !message.deleted) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                            TextButton(onClick = { reportTarget = message; reportTargetName = senderLabel }) { Text(tr("Пожаловаться", "Report"), color = Muted, fontSize = 10.sp) }
-                                        }
-                                    }
-                                    // In DMs, users may delete their own messages. In groups,
-                                    // members may delete their own messages and the owner may
-                                    // additionally moderate messages sent by other members.
-                                    val canDeleteThisMessage = !message.deleted &&
-                                        (isMine || (!thread.isDm && canDeleteGroupMessages))
-                                    if (canDeleteThisMessage) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                            TextButton(onClick = { deleteTarget = message }) {
-                                                Text(tr("Удалить", "Delete"), color = Color(0xFFFF9B9B), fontSize = 10.sp)
-                                            }
-                                        }
-                                    }
+                                    GdMessageContent(MessageEncryption.decryptOrOriginal(message.text), giphyApiKey, klipyAppKey)
                                 }
                             }
                         }
                     }
                 }
+            }
+            if (showJumpToLatest) {
+                TextButton(
+                    onClick = {
+                        if (visibleMessages.isNotEmpty()) {
+                            messageScrollScope.launch { messageListState.animateScrollToItem(visibleMessages.lastIndex) }
+                            showJumpToLatest = false
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp),
+                ) { Text(tr("↓ Новые сообщения", "↓ New messages")) }
+            }
             }
         }
 
@@ -1625,6 +1780,7 @@ private fun ConversationScreen(
             TextButton(onClick = { emotePickerOpen = true }) {
                 GdEmoteIcon(GdEmotesByName.getValue("easy"), iconSize = 28.dp)
             }
+            TextButton(onClick = { gifPickerOpen = true }) { Text("GIF", color = Accent, fontWeight = FontWeight.Bold) }
             OutlinedTextField(
                 value = draft,
                 onValueChange = onDraftChange,
@@ -1634,7 +1790,11 @@ private fun ConversationScreen(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             )
             Spacer(Modifier.size(8.dp))
-            Button(onClick = onSend, enabled = draft.isNotBlank() && !sending && emoteCount <= GD_MAX_MESSAGE_EMOTES) {
+            Button(
+                onClick = onSend,
+                enabled = draft.isNotBlank() && !sending && emoteCount <= GD_MAX_MESSAGE_EMOTES &&
+                    (!encryptionEnabled || MessageEncryption.estimatedEncryptedLength(draft.trim()) <= 500),
+            ) {
                 Text(if (sending) "…" else tr("Отпр.", "Send"))
             }
         }
@@ -1649,7 +1809,24 @@ private fun ConversationScreen(
                 onDismiss = { emotePickerOpen = false },
             )
         }
-        Text("${draft.length}/500 · emotes $emoteCount/$GD_MAX_MESSAGE_EMOTES · 1.0.1", modifier = Modifier.align(Alignment.End).padding(end = 14.dp, bottom = 6.dp), color = Muted, fontSize = 10.sp)
+        if (gifPickerOpen) {
+            GifPickerDialog(
+                giphyKey = giphyApiKey,
+                klipyKey = klipyAppKey,
+                onPick = { token ->
+                    onDraftChange((if (draft.isBlank()) token else "$draft $token").take(500))
+                    gifPickerOpen = false
+                },
+                onDismiss = { gifPickerOpen = false },
+            )
+        }
+        val displayedLength = if (encryptionEnabled) MessageEncryption.estimatedEncryptedLength(draft.trim()) else draft.length
+        Text(
+            "${if (encryptionEnabled) "enc $displayedLength/500" else "${draft.length}/500"} · emotes $emoteCount/$GD_MAX_MESSAGE_EMOTES · ${BuildConfig.VERSION_NAME}",
+            modifier = Modifier.align(Alignment.End).padding(end = 14.dp, bottom = 6.dp),
+            color = if (encryptionEnabled && displayedLength > 500) Color(0xFFFF9B9B) else Muted,
+            fontSize = 10.sp,
+        )
     }
     if (groupDialogOpen && !thread.isDm) {
         GroupManagementDialog(
@@ -1659,6 +1836,114 @@ private fun ConversationScreen(
             onDismiss = { groupDialogOpen = false },
             onUpdated = onGroupUpdated,
         )
+    }
+    if (messageActionTarget != null) {
+        val target = messageActionTarget!!
+        val mine = target.senderId == session.accountId
+        val canDeleteTarget = !target.deleted && (mine || (!thread.isDm && canDeleteGroupMessages))
+        val senderName = senderNames[target.senderId].orEmpty()
+        AlertDialog(
+            onDismissRequest = { messageActionTarget = null },
+            title = { Text(tr("Действия с сообщением", "Message actions")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(MessageEncryption.decryptOrOriginal(target.text)))
+                        messageActionTarget = null
+                    }, modifier = Modifier.fillMaxWidth()) { Text(tr("Копировать", "Copy"), modifier = Modifier.fillMaxWidth()) }
+                    TextButton(onClick = {
+                        messageActionTarget = null
+                        forwardTarget = target
+                        forwardLoading = true
+                        forwardError = null
+                        actionScope.launch {
+                            try { forwardThreads = api.getThreads(session).threads.filter { it.id != thread.id && !it.isRemoved } }
+                            catch (e: Exception) { forwardError = e.message ?: tr("Не удалось загрузить чаты", "Could not load chats") }
+                            finally { forwardLoading = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text(tr("Переслать", "Forward"), modifier = Modifier.fillMaxWidth()) }
+                    if (!thread.isDm && !mine && senderName.isNotBlank()) {
+                        TextButton(onClick = {
+                            messageActionTarget = null
+                            dmPromptBusy = true
+                            dmPromptError = null
+                            actionScope.launch {
+                                try {
+                                    val user = api.searchUser(session, senderName)
+                                    if (user == null) dmPromptError = tr("Не удалось найти автора сообщения.", "Could not find the message author.")
+                                    else if (user.friendState == 1) dmQuery = user.username
+                                    else dmFriendPrompt = user
+                                } catch (e: Exception) { dmPromptError = e.message ?: tr("Не удалось проверить игрока.", "Could not check player.") }
+                                finally { dmPromptBusy = false }
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text(tr("Написать лично", "Message privately"), modifier = Modifier.fillMaxWidth()) }
+                    }
+                    if (!mine && !target.deleted) TextButton(onClick = {
+                        messageActionTarget = null
+                        reportTarget = target
+                        reportTargetName = senderName.ifBlank { thread.title }
+                    }, modifier = Modifier.fillMaxWidth()) { Text(tr("Пожаловаться", "Report"), modifier = Modifier.fillMaxWidth()) }
+                    if (canDeleteTarget) TextButton(onClick = {
+                        messageActionTarget = null
+                        deleteTarget = target
+                    }, modifier = Modifier.fillMaxWidth()) { Text(tr("Удалить", "Delete"), color = Color(0xFFFF9B9B), modifier = Modifier.fillMaxWidth()) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { messageActionTarget = null }) { Text(tr("Закрыть", "Close")) } },
+        )
+    }
+    if (forwardTarget != null) {
+        val target = forwardTarget!!
+        AlertDialog(
+            onDismissRequest = { forwardTarget = null },
+            title = { Text(tr("Переслать сообщение", "Forward message")) },
+            text = {
+                Column(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    when {
+                        forwardLoading -> CircularProgressIndicator()
+                        forwardError != null -> ErrorText(forwardError!!)
+                        forwardThreads.isEmpty() -> Text(tr("Нет других чатов для пересылки.", "No other chats to forward to."))
+                        else -> LazyColumn { items(forwardThreads, key = { it.id }) { destination ->
+                            TextButton(onClick = {
+                                val body = target.text
+                                actionScope.launch {
+                                    try {
+                                        api.sendMessage(session, destination.id, body)
+                                        forwardTarget = null
+                                        info = tr("Сообщение переслано в ${destination.title}", "Message forwarded to ${destination.title}")
+                                    } catch (e: Exception) { forwardError = e.message ?: tr("Не удалось переслать сообщение.", "Could not forward message.") }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text(destination.title, modifier = Modifier.fillMaxWidth()) }
+                        } }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { forwardTarget = null }) { Text(tr("Отмена", "Cancel")) } },
+        )
+    }
+    if (dmPromptBusy) AlertDialog(onDismissRequest = {}, title = { Text(tr("Проверка игрока…", "Checking player…")) }, text = { CircularProgressIndicator() }, confirmButton = {})
+    if (dmFriendPrompt != null) {
+        val user = dmFriendPrompt!!
+        AlertDialog(
+            onDismissRequest = { dmFriendPrompt = null },
+            title = { Text(tr("Добавить в друзья?", "Add friend?")) },
+            text = { Text(tr("${user.username} не находится в твоём списке друзей. Отправить запрос дружбы?", "${user.username} is not on your friends list. Send a friend request?")) },
+            confirmButton = { TextButton(onClick = {
+                dmFriendPrompt = null
+                actionScope.launch {
+                    try { api.sendFriendRequest(session, user.accountId); info = tr("Запрос дружбы отправлен ${user.username}", "Friend request sent to ${user.username}") }
+                    catch (e: Exception) { dmPromptError = e.message ?: tr("Не удалось отправить запрос.", "Could not send request.") }
+                }
+            }) { Text(tr("Да", "Yes")) } },
+            dismissButton = { TextButton(onClick = { dmFriendPrompt = null }) { Text(tr("Нет", "No")) } },
+        )
+    }
+    if (dmQuery != null) {
+        NewChatDialog(api = api, session = session, initialQuery = dmQuery!!, encryptFirstMessage = encryptionEnabled,
+            onDismiss = { dmQuery = null }, onCreated = { threadId -> dmQuery = null; onOpenThread(threadId) })
+    }
+    if (!dmPromptError.isNullOrBlank()) {
+        AlertDialog(onDismissRequest = { dmPromptError = null }, title = { Text(tr("Не удалось выполнить действие", "Action failed")) }, text = { Text(dmPromptError!!) }, confirmButton = { TextButton(onClick = { dmPromptError = null }) { Text("OK") } })
     }
     if (reportTarget != null) {
         ReportMessageDialog(

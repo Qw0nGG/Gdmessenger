@@ -12,8 +12,8 @@ android {
         applicationId = "com.gdmessenger.alpha"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.0.0"
+        versionCode = 16
+        versionName = "1.1.1"
 
         // loginGJAccount.php uses a distinct Account Secret.
         buildConfigField("String", "GD_ACCOUNT_SECRET", "\"Wmfv3899gc9\"")
@@ -53,6 +53,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-gif:2.7.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")

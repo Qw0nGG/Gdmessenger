@@ -332,10 +332,16 @@ class GdApi {
         return updateThread(session, threadId, 16, emoteName)
     }
 
-    suspend fun deleteGroupMessage(session: AccountSession, threadId: Long, messageId: Long): String {
+    /** Delete a message from a modern DM or group thread (updateGJThread mode 12). */
+    suspend fun deleteThreadMessage(session: AccountSession, threadId: Long, messageId: Long): String {
         require(messageId > 0L) { "Некорректный ID сообщения." }
         return updateThread(session, threadId, 12, messageId.toString())
     }
+
+    /** @deprecated Use [deleteThreadMessage]; mode 12 applies to both DMs and groups. */
+    @Deprecated("Use deleteThreadMessage")
+    suspend fun deleteGroupMessage(session: AccountSession, threadId: Long, messageId: Long): String =
+        deleteThreadMessage(session, threadId, messageId)
 
 
     /** Clear this thread's message history for the current account (Geometry Dash mode 1). */

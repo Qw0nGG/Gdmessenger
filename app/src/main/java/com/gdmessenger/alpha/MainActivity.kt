@@ -620,7 +620,7 @@ private fun MessengerRoot() {
                     scope.launch {
                         error = null
                         try {
-                            api.deleteGroupMessage(current, selectedThread!!.id, messageId)
+                            api.deleteThreadMessage(current, selectedThread!!.id, messageId)
                             val result = api.getThreadMessages(current, selectedThread!!.id)
                             messages = result.messages
                             rawMessageResponse = result.rawResponse
@@ -1598,7 +1598,12 @@ private fun ConversationScreen(
                                             TextButton(onClick = { reportTarget = message; reportTargetName = senderLabel }) { Text(tr("Пожаловаться", "Report"), color = Muted, fontSize = 10.sp) }
                                         }
                                     }
-                                    if (canDeleteGroupMessages && !message.deleted) {
+                                    // In DMs, users may delete their own messages. In groups,
+                                    // members may delete their own messages and the owner may
+                                    // additionally moderate messages sent by other members.
+                                    val canDeleteThisMessage = !message.deleted &&
+                                        (isMine || (!thread.isDm && canDeleteGroupMessages))
+                                    if (canDeleteThisMessage) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                             TextButton(onClick = { deleteTarget = message }) {
                                                 Text(tr("Удалить", "Delete"), color = Color(0xFFFF9B9B), fontSize = 10.sp)
@@ -1644,7 +1649,7 @@ private fun ConversationScreen(
                 onDismiss = { emotePickerOpen = false },
             )
         }
-        Text("${draft.length}/500 · emotes $emoteCount/$GD_MAX_MESSAGE_EMOTES · 1.0.0", modifier = Modifier.align(Alignment.End).padding(end = 14.dp, bottom = 6.dp), color = Muted, fontSize = 10.sp)
+        Text("${draft.length}/500 · emotes $emoteCount/$GD_MAX_MESSAGE_EMOTES · 1.0.1", modifier = Modifier.align(Alignment.End).padding(end = 14.dp, bottom = 6.dp), color = Muted, fontSize = 10.sp)
     }
     if (groupDialogOpen && !thread.isDm) {
         GroupManagementDialog(

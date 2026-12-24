@@ -1,6 +1,8 @@
 package com.gdmessenger.alpha
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.Manifest
 import android.content.pm.PackageManager
@@ -1086,6 +1088,7 @@ private fun FriendsDialog(
 private fun SettingsDialog(onDismiss: () -> Unit, onLogout: () -> Unit) {
     val context = LocalContext.current
     var logoutConfirmOpen by remember { mutableStateOf(false) }
+    var creditsOpen by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE) }
     var dark by remember { mutableStateOf(prefs.getBoolean("dark", true)) }
     var language by remember { mutableStateOf(prefs.getString("language", "ru") ?: "ru") }
@@ -1114,6 +1117,9 @@ private fun SettingsDialog(onDismiss: () -> Unit, onLogout: () -> Unit) {
                 }
                 Text(tr("Язык применяется после сохранения.", "Language changes apply after saving."), color = Muted, fontSize = 11.sp)
                 Divider(color = Color(0xFF344354))
+                OutlinedButton(onClick = { creditsOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("О приложении и авторе · Credits", "About & Credits"), color = Accent)
+                }
                 OutlinedButton(onClick = { logoutConfirmOpen = true }, modifier = Modifier.fillMaxWidth()) {
                     Text(tr("Выйти из аккаунта", "Log out"), color = Color(0xFFFF9B9B))
                 }
@@ -1131,6 +1137,49 @@ private fun SettingsDialog(onDismiss: () -> Unit, onLogout: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Отмена", "Cancel")) } },
     )
+    if (creditsOpen) {
+        AlertDialog(
+            onDismissRequest = { creditsOpen = false },
+            title = { Text(tr("О приложении", "About GD Messenger")) },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("GD Messenger", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(tr("Версия ${BuildConfig.VERSION_NAME}", "Version ${BuildConfig.VERSION_NAME}"), color = Muted, fontSize = 12.sp)
+                    Divider(color = Color(0xFF344354))
+                    Text(tr("Разработчик", "Developer"), color = Muted, fontSize = 11.sp)
+                    Text("Qw0nGG", fontWeight = FontWeight.SemiBold)
+                    Text(tr("Исходный код", "Source code"), color = Muted, fontSize = 11.sp)
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Qw0nGG/Gdmessenger")))
+                            }
+                        },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                    ) {
+                        Text("github.com/Qw0nGG/Gdmessenger", color = Accent)
+                    }
+                    Text(tr("Лицензия", "License"), color = Muted, fontSize = 11.sp)
+                    Text("MIT License · Copyright © 2026 Qw0nGG", fontWeight = FontWeight.Medium)
+                    Divider(color = Color(0xFF344354))
+                    Text(
+                        tr(
+                            "GD Messenger — неофициальный сторонний клиент и не связан с RobTop Games. Названия, игровые emotes и другие материалы Geometry Dash принадлежат соответствующим правообладателям и не распространяются по MIT-лицензии этого приложения.",
+                            "GD Messenger is an unofficial third-party client and is not affiliated with RobTop Games. Geometry Dash names, in-game emotes, and other game assets remain the property of their respective rights holders and are not licensed under this app's MIT License."
+                        ),
+                        color = Muted,
+                        fontSize = 11.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { creditsOpen = false }) { Text(tr("Закрыть", "Close")) }
+            },
+        )
+    }
     if (logoutConfirmOpen) {
         AlertDialog(
             onDismissRequest = { logoutConfirmOpen = false },

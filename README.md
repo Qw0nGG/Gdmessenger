@@ -62,67 +62,6 @@ GD Messenger — независимый сторонний проект. Он н
 
 В проекте используются Jetpack Compose, AndroidX, Kotlin Coroutines, OkHttp и WorkManager.
 
-## Открытие проекта в Android Studio
-
-1. Распакуй архив проекта в отдельную папку.
-2. В Android Studio выбери **File → Open** и укажи корневую папку проекта — ту, в которой лежат `settings.gradle.kts` и `build.gradle.kts`.
-3. Установи Android SDK Platform 35 через **Tools → SDK Manager**.
-4. Убедись, что для Gradle выбран JDK 17: **Settings → Build, Execution, Deployment → Build Tools → Gradle → Gradle JDK**.
-5. Дождись синхронизации проекта.
-
-### Настройка Android SDK на Windows
-
-Файл `local.properties` должен находиться в корне проекта. Он не включён в архив, потому что путь к SDK индивидуален для каждого компьютера.
-
-Пример для стандартного расположения SDK:
-
-```properties
-sdk.dir=C\:\\Users\\<имя_пользователя>\\AppData\\Local\\Android\\Sdk
-```
-
-Замени `<имя_пользователя>` на имя своей папки Windows. Узнать фактический путь можно в Android Studio → **Tools → SDK Manager**.
-
-В `gradle.properties` используется настройка:
-
-```properties
-android.overridePathCheck=true
-```
-
-Не добавляй `local.properties` в публичные репозитории и не копируй его на другой компьютер без изменения `sdk.dir`.
-
-## Сборка
-
-В проекте используется Gradle 8.9. Если Gradle Wrapper отсутствует в полученной копии проекта, для командной сборки потребуется установленный Gradle подходящей версии. В Android Studio сборку также можно запустить через меню **Build** после успешной синхронизации.
-
-Запуск unit-тестов из PowerShell или терминала:
-
-```powershell
-gradle :app:testDebugUnitTest
-```
-
-Сборка debug APK:
-
-```powershell
-gradle :app:assembleDebug
-```
-
-Готовый файл появится здесь:
-
-```text
-app/build/outputs/apk/debug/app-debug.apk
-```
-
-### Подписанный release APK
-
-Для создания релизного APK в Android Studio выбери **Build → Generate Signed Bundle / APK → APK** и создай или укажи keystore.
-
-- Сохрани keystore, пароль хранилища и пароль ключа в надёжном месте.
-- Не добавляй keystore и пароли в ZIP проекта, Git или публичные сообщения.
-- Для установки обновления поверх предыдущей сборки используй тот же ключ подписи.
-- Не меняй `applicationId`, если нужна совместимость обновлений с уже установленным приложением.
-
-Путь к release APK зависит от выбранного варианта сборки, обычно это `app/build/outputs/apk/release/`.
-
 ## Уведомления: важные ограничения
 
 Уведомления не являются мгновенными push-уведомлениями. Приложение периодически проверяет сервер:

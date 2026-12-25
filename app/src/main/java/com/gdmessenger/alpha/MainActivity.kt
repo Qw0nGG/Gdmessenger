@@ -1,6 +1,7 @@
 package com.gdmessenger.alpha
 
 import android.os.Bundle
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -8,13 +9,22 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.animateContentSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,6 +52,8 @@ import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -61,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -251,8 +264,10 @@ private fun localizedThreadPreview(value: String): String = localizeUiMessage(va
 /** Observes completed swipe gestures without consuming the LazyColumn's own scroll events. */
 private fun Modifier.swipeActions(
     onSwipeLeft: (() -> Unit)? = null,
+    onSwipeRight: (() -> Unit)? = null,
     onSwipeUp: (() -> Unit)? = null,
-): Modifier = pointerInput(onSwipeLeft, onSwipeUp) {
+    onSwipeDown: (() -> Unit)? = null,
+): Modifier = pointerInput(onSwipeLeft, onSwipeRight, onSwipeUp, onSwipeDown) {
     val threshold = 88.dp.toPx()
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -270,7 +285,9 @@ private fun Modifier.swipeActions(
         val dy = end.y - start.y
         when {
             onSwipeLeft != null && dx <= -threshold && abs(dx) > abs(dy) * 1.25f -> onSwipeLeft()
+            onSwipeRight != null && dx >= threshold && abs(dx) > abs(dy) * 1.25f -> onSwipeRight()
             onSwipeUp != null && dy <= -threshold && abs(dy) > abs(dx) * 1.25f -> onSwipeUp()
+            onSwipeDown != null && dy >= threshold && abs(dy) > abs(dx) * 1.25f -> onSwipeDown()
         }
     }
 }
@@ -318,6 +335,9 @@ private fun MessengerRoot() {
 
     var session by remember { mutableStateOf<AccountSession?>(null) }
     var restoringSession by remember { mutableStateOf(true) }
+    var showExitConfirm by remember { mutableStateOf(false) }
+    val hostActivity = LocalContext.current as? Activity
+
     var threads by remember { mutableStateOf<List<GdThread>>(emptyList()) }
     var threadInvites by remember { mutableStateOf<List<GdThreadInvite>>(emptyList()) }
     var friendRequests by remember { mutableStateOf<List<GdFriendRequest>>(emptyList()) }
@@ -333,6 +353,18 @@ private fun MessengerRoot() {
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
     var showDiagnostics by remember { mutableStateOf(false) }
+
+    // Android system Back first returns from a conversation to the inbox.
+    // Only the inbox asks for confirmation before finishing the activity.
+    BackHandler(enabled = session != null && !showExitConfirm) {
+        if (selectedThread != null) {
+            selectedThread = null
+            error = null
+            info = null
+        } else {
+            showExitConfirm = true
+        }
+    }
     val securityPrefs = remember { context.getSharedPreferences("message_security", android.content.Context.MODE_PRIVATE) }
     var encryptionDefault by remember { mutableStateOf(securityPrefs.getBoolean("default_enabled", false)) }
     var encryptionRevision by remember { mutableStateOf(0) }
@@ -480,6 +512,10 @@ private fun MessengerRoot() {
             CircularProgressIndicator()
         }
     } else if (session == null) {
+        AnimatedVisibility(
+            visible = true,
+            enter = fadeIn() + slideInHorizontally(initialOffsetX = { it / 12 }),
+        ) {
         LoginScreen(
             username = username,
             onUsernameChange = { username = it },
@@ -511,9 +547,14 @@ private fun MessengerRoot() {
                 }
             },
         )
+        }
     } else {
         val current = session!!
         if (selectedThread == null) {
+            AnimatedVisibility(
+                visible = true,
+                enter = fadeIn() + slideInHorizontally(initialOffsetX = { -it / 14 }),
+            ) {
             ThreadListScreen(
                 api = api,
                 session = current,
@@ -584,7 +625,12 @@ private fun MessengerRoot() {
                     }
                 },
             )
+            }
         } else {
+            AnimatedVisibility(
+                visible = true,
+                enter = fadeIn() + slideInHorizontally(initialOffsetX = { it / 8 }),
+            ) {
             ConversationScreen(
                 api = api,
                 session = current,
@@ -757,7 +803,28 @@ private fun MessengerRoot() {
                     }
                 },
             )
+            }
         }
+    }
+
+    if (showExitConfirm) {
+        AlertDialog(
+            onDismissRequest = { showExitConfirm = false },
+            title = { Text(tr("Выйти из GD Messenger?", "Exit GD Messenger?"), fontWeight = FontWeight.Bold) },
+            text = { Text(tr("Приложение будет закрыто. Текущая сессия останется сохранённой.", "The app will close. Your current session will remain saved.")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExitConfirm = false
+                    hostActivity?.finish()
+                }) { Text(tr("Выйти", "Exit"), color = Color(0xFFFF8585)) }
+            },
+            dismissButton = {
+                FilledTonalButton(onClick = { showExitConfirm = false }) { Text(tr("Остаться", "Stay")) }
+            },
+            containerColor = PanelBackground,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = Muted,
+        )
     }
 }
 
@@ -777,13 +844,23 @@ private fun LoginScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppBackground)
+            .background(Brush.verticalGradient(listOf(AppBackground, AppBackground.copy(alpha = 0.96f), PanelBackground.copy(alpha = 0.72f))))
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text("GD MESSENGER", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-        Spacer(Modifier.height(8.dp))
-        Text("GD Messenger", fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = PanelBackground.copy(alpha = 0.82f),
+            tonalElevation = 5.dp,
+        ) {
+        Column(Modifier.fillMaxWidth().padding(22.dp)) {
+        Surface(color = Accent.copy(alpha = 0.14f), shape = RoundedCornerShape(14.dp)) {
+            Text("GD", modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), color = Accent, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("GD Messenger", fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
         Text(tr("Неофициальный клиент сообщений Geometry Dash", "Unofficial Geometry Dash messaging client"), color = Muted, fontSize = 14.sp)
         Spacer(Modifier.height(28.dp))
         OutlinedTextField(
@@ -823,6 +900,8 @@ private fun LoginScreen(
             color = Muted,
             fontSize = 12.sp,
         )
+        }
+        }
     }
 }
 
@@ -867,162 +946,199 @@ private fun ThreadListScreen(
     val unreadTotal = threads.sumOf { it.unreadCount.coerceAtLeast(0) }
     val inviteTotal = threadInvites.size + friendRequests.size
 
-    Box(Modifier.fillMaxSize().background(AppBackground).swipeActions(onSwipeUp = onRefresh)) {
-      Column(Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 4.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("Беседы", "Chats"), fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        tr("$username · ${threads.size} чатов · $unreadTotal непрочитанных", "$username · ${threads.size} chats · $unreadTotal unread"),
-                        color = Muted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                    )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(AppBackground, AppBackground.copy(alpha = 0.96f), PanelBackground.copy(alpha = 0.48f)))),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().swipeActions(onSwipeDown = onRefresh),
+                color = PanelBackground.copy(alpha = 0.76f),
+                shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp),
+                tonalElevation = 4.dp,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Surface(color = Accent.copy(alpha = 0.16f), shape = RoundedCornerShape(9.dp)) {
+                                    Text("GD", modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                                }
+                                Text(tr("Беседы", "Chats"), fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                "$username  ·  ${threads.size} ${tr("чатов", "chats")}  ·  $unreadTotal ${tr("непрочитанных", "unread")}",
+                                color = Muted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                            )
+                        }
+                        TextButton(onClick = { chatSearchOpen = !chatSearchOpen; if (!chatSearchOpen) chatQuery = "" }) {
+                            Text(if (chatSearchOpen) "✕" else "⌕", color = Accent, fontSize = 23.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilledTonalButton(onClick = { friendsOpen = true }) { Text(tr("Друзья", "Friends"), maxLines = 1) }
+                        TextButton(onClick = { legacyOpen = true }) { Text("Legacy", color = Muted, maxLines = 1) }
+                        TextButton(onClick = { settingsOpen = true }) { Text(tr("Настройки", "Settings"), color = Accent, maxLines = 1) }
+                        TextButton(onClick = onRefresh, enabled = !refreshing) { Text(if (refreshing) "…" else "↻", color = Accent, fontSize = 19.sp) }
+                    }
                 }
-                TextButton(
-                    onClick = { chatSearchOpen = !chatSearchOpen; if (!chatSearchOpen) chatQuery = "" },
-                ) {
-                    Text(if (chatSearchOpen) "✕" else "⌕", color = Accent, fontSize = 22.sp)
-                }
+            }
+            AnimatedVisibility(
+                visible = chatSearchOpen,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                OutlinedTextField(
+                    value = chatQuery,
+                    onValueChange = { chatQuery = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    label = { Text(tr("Поиск чатов", "Search chats")) },
+                )
             }
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { friendsOpen = true }) { Text(tr("Друзья", "Friends"), color = Accent, maxLines = 1) }
-                TextButton(onClick = { legacyOpen = true }) { Text("Legacy", color = Muted, maxLines = 1) }
-                TextButton(onClick = { settingsOpen = true }) { Text(tr("Настройки", "Settings"), color = Accent, maxLines = 1) }
-                TextButton(onClick = onRefresh, enabled = !refreshing) { Text(if (refreshing) "…" else "↻", color = Accent) }
-            }
-        }
-        if (chatSearchOpen) {
-            OutlinedTextField(
-                value = chatQuery,
-                onValueChange = { chatQuery = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                singleLine = true,
-                label = { Text(tr("Поиск чатов", "Search chats")) },
-            )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val tabs = listOf("ALL" to tr("Все", "All"), "GROUPS" to tr("Группы", "Groups"), "DMS" to tr("Личные", "Direct"), "INVITES" to (tr("Приглашения", "Invites") + if (inviteTotal > 0) " · $inviteTotal" else ""))
-            tabs.forEach { (key, label) ->
-                val selected = tab == key
-                TextButton(onClick = { tab = key }) {
-                    Text(label, color = if (selected) Accent else Muted, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, fontSize = 12.sp, maxLines = 1)
+                val tabs = listOf(
+                    "ALL" to tr("Все", "All"),
+                    "GROUPS" to tr("Группы", "Groups"),
+                    "DMS" to tr("Личные", "Direct"),
+                    "INVITES" to (tr("Входящие", "Inbox") + if (inviteTotal > 0) " · $inviteTotal" else ""),
+                )
+                tabs.forEach { (key, label) ->
+                    FilterChip(
+                        selected = tab == key,
+                        onClick = { tab = key },
+                        label = { Text(label, fontWeight = if (tab == key) FontWeight.Bold else FontWeight.Medium, maxLines = 1) },
+                    )
                 }
             }
-        }
-        Divider(color = Color(0xFF2C3949))
-        StatusLine(error = error, info = info)
-        if (tab == "INVITES") {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp),
-            ) {
-                item { Text(tr("Приглашения в группы", "Group invitations"), color = Accent, fontWeight = FontWeight.Bold) }
-                if (threadInvites.isEmpty()) item { Text(tr("Нет приглашений в группы.", "No group invitations."), color = Muted, fontSize = 12.sp) }
-                items(threadInvites, key = { "threadInvite_${it.threadId}" }) { invite ->
-                    Card(colors = CardDefaults.cardColors(containerColor = PanelBackground)) {
-                        Column(Modifier.fillMaxWidth().padding(13.dp)) {
-                            Text(if (invite.isMessageRequest) tr("Запрос на переписку · ${invite.title}", "Message request · ${invite.title}") else invite.title, fontWeight = FontWeight.SemiBold)
-                            Text(tr("От ${invite.inviterUsername} · ${invite.memberCount} участников · ${invite.inviteAge}", "From ${invite.inviterUsername} · ${invite.memberCount} members · ${invite.inviteAge}"), color = Muted, fontSize = 11.sp)
-                            if (invite.ignored) Text(tr("Ранее скрыто — всё ещё можно принять", "Previously hidden — you can still accept it"), color = Muted, fontSize = 10.sp)
-                            if (invite.description.isNotBlank()) Text(invite.description, color = Muted, fontSize = 12.sp)
-                            if (invite.message.isNotBlank()) Text(invite.message, color = Color.White, fontSize = 12.sp)
-                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                                TextButton(onClick = { onIgnoreThreadInvite(invite) }) { Text(tr("Отклонить", "Decline"), color = Muted) }
-                                Button(onClick = { onAcceptThreadInvite(invite) }) { Text(tr("Принять", "Accept")) }
-                            }
-                        }
-                    }
-                }
-                item { Divider(color = Color(0xFF344354)); Text(tr("Запросы дружбы", "Friend requests"), color = Accent, fontWeight = FontWeight.Bold) }
-                if (friendRequests.isEmpty()) item { Text(tr("Нет входящих запросов дружбы.", "No incoming friend requests."), color = Muted, fontSize = 12.sp) }
-                items(friendRequests, key = { "friendRequest_${it.requestId}_${it.accountId}" }) { request ->
-                    Card(colors = CardDefaults.cardColors(containerColor = PanelBackground)) {
-                        Column(Modifier.fillMaxWidth().padding(13.dp)) {
-                            Text(request.username, fontWeight = FontWeight.SemiBold)
-                            Text("${request.age} · Account ID ${request.accountId}", color = Muted, fontSize = 10.sp)
-                            if (request.message.isNotBlank()) Text(request.message, color = Muted, fontSize = 12.sp)
-                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                                TextButton(onClick = { onIgnoreFriendRequest(request) }) { Text(tr("Отклонить", "Decline"), color = Muted) }
-                                Button(onClick = { onAcceptFriendRequest(request) }) { Text(tr("Добавить", "Add")) }
-                            }
-                        }
-                    }
-                }
+            AnimatedVisibility(visible = !error.isNullOrBlank() || !info.isNullOrBlank(), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                StatusLine(error = error, info = info)
             }
-        } else if (refreshing && visibleThreads.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        } else if (visibleThreads.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(if (tab == "GROUPS") tr("Групповых чатов пока нет.", "No group chats yet.") else if (tab == "DMS") tr("Личных чатов пока нет.", "No direct chats yet.") else tr("Беседы не найдены.", "No chats found."), color = Muted)
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 92.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp),
-            ) {
-                items(visibleThreads, key = { it.id }) { thread ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().clickable(enabled = !thread.isRemoved) { onSelect(thread) },
-                        colors = CardDefaults.cardColors(containerColor = PanelBackground),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Column(Modifier.padding(13.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(localizedThreadTitle(thread.title), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1)
-                                    Text(localizedThreadPreview(thread.preview).ifBlank { tr("Нет текста предпросмотра", "No preview") }, color = Muted, maxLines = 2, fontSize = 12.sp)
+            if (tab == "INVITES") {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(11.dp),
+                ) {
+                    item { Text(tr("Приглашения в группы", "Group invitations"), color = Accent, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+                    if (threadInvites.isEmpty()) item { EmptyStateCard(tr("Нет приглашений в группы.", "No group invitations.")) }
+                    items(threadInvites, key = { "threadInvite_${it.threadId}" }) { invite ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().animateContentSize(),
+                            colors = CardDefaults.cardColors(containerColor = PanelBackground),
+                            shape = RoundedCornerShape(20.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(if (invite.isMessageRequest) tr("Запрос на переписку · ${invite.title}", "Message request · ${invite.title}") else invite.title, fontWeight = FontWeight.SemiBold)
+                                Text(tr("От ${invite.inviterUsername} · ${invite.memberCount} участников · ${invite.inviteAge}", "From ${invite.inviterUsername} · ${invite.memberCount} members · ${invite.inviteAge}"), color = Muted, fontSize = 11.sp)
+                                if (invite.ignored) Text(tr("Ранее скрыто — всё ещё можно принять", "Previously hidden — you can still accept it"), color = Muted, fontSize = 10.sp)
+                                if (invite.description.isNotBlank()) Text(invite.description, color = Muted, fontSize = 12.sp)
+                                if (invite.message.isNotBlank()) Text(invite.message, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
+                                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                    TextButton(onClick = { onIgnoreThreadInvite(invite) }) { Text(tr("Отклонить", "Decline"), color = Muted) }
+                                    Button(onClick = { onAcceptThreadInvite(invite) }) { Text(tr("Принять", "Accept")) }
                                 }
-                                if (thread.unreadCount > 0) {
-                                    Surface(color = Accent, shape = RoundedCornerShape(30.dp)) {
-                                        Text(thread.unreadCount.toString(), color = AppBackground, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                            }
+                        }
+                    }
+                    item {
+                        Divider(color = Color(0xFF344354))
+                        Spacer(Modifier.height(8.dp))
+                        Text(tr("Запросы дружбы", "Friend requests"), color = Accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                    if (friendRequests.isEmpty()) item { EmptyStateCard(tr("Нет входящих запросов дружбы.", "No incoming friend requests.")) }
+                    items(friendRequests, key = { "friendRequest_${it.requestId}_${it.accountId}" }) { request ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().animateContentSize(),
+                            colors = CardDefaults.cardColors(containerColor = PanelBackground),
+                            shape = RoundedCornerShape(20.dp),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(request.username, fontWeight = FontWeight.SemiBold)
+                                Text("${request.age} · Account ID ${request.accountId}", color = Muted, fontSize = 10.sp)
+                                if (request.message.isNotBlank()) Text(request.message, color = Muted, fontSize = 12.sp)
+                                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                    TextButton(onClick = { onIgnoreFriendRequest(request) }) { Text(tr("Отклонить", "Decline"), color = Muted) }
+                                    Button(onClick = { onAcceptFriendRequest(request) }) { Text(tr("Добавить", "Add")) }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (refreshing && visibleThreads.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Accent) }
+            } else if (visibleThreads.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(22.dp), contentAlignment = Alignment.Center) {
+                    EmptyStateCard(
+                        if (tab == "GROUPS") tr("Групповых чатов пока нет.", "No group chats yet.")
+                        else if (tab == "DMS") tr("Личных чатов пока нет.", "No direct chats yet.")
+                        else tr("Беседы не найдены.", "No chats found."),
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 13.dp, top = 5.dp, end = 13.dp, bottom = 100.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(visibleThreads, key = { it.id }) { thread ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().animateContentSize().clickable(enabled = !thread.isRemoved) { onSelect(thread) },
+                            colors = CardDefaults.cardColors(containerColor = PanelBackground.copy(alpha = 0.96f)),
+                            shape = RoundedCornerShape(21.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    ThreadAvatar(title = thread.title, seed = thread.id)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(localizedThreadTitle(thread.title), fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                                        Text(localizedThreadPreview(thread.preview).ifBlank { tr("Нет текста предпросмотра", "No preview") }, color = Muted, maxLines = 2, fontSize = 12.sp)
+                                    }
+                                    if (thread.unreadCount > 0) {
+                                        Surface(color = Accent, shape = RoundedCornerShape(30.dp)) {
+                                            Text(thread.unreadCount.toString(), color = Color(0xFF071117), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
+                                        }
                                     }
                                 }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (thread.isDm) tr("ЛИЧНЫЙ ЧАТ", "DIRECT CHAT") else tr("ГРУППА", "GROUP"), color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                                    if (thread.isPinned) Text("  ·  ${tr("ЗАКРЕПЛЕНО", "PINNED")}", color = Muted, fontSize = 9.sp)
+                                    if (thread.isMuted) Text("  ·  ${tr("БЕЗ ЗВУКА", "MUTED")}", color = Muted, fontSize = 9.sp)
+                                    Spacer(Modifier.weight(1f))
+                                    Text("#${thread.id}", color = Muted.copy(alpha = 0.75f), fontSize = 9.sp)
+                                }
+                                if (thread.isRemoved) Text(tr("Нет доступа: вы больше не участник", "No access: you are no longer a member"), color = Color(0xFFFF8C8C), fontSize = 11.sp)
                             }
-                            Spacer(Modifier.height(5.dp))
-                            Text(
-                                buildString {
-                                    append(if (thread.isDm) tr("ЛИЧНЫЙ ЧАТ", "DIRECT CHAT") else tr("ГРУППА", "GROUP"))
-                                    if (thread.isPinned) append(" · ${tr("ЗАКРЕПЛЕНО", "PINNED")}")
-                                    if (thread.isMuted) append(" · ${tr("БЕЗ ЗВУКА", "MUTED")}")
-                                    append(" · ID ${thread.id}")
-                                }, color = Accent, fontSize = 10.sp,
-                            )
-                            if (thread.isRemoved) Text(tr("Нет доступа: вы больше не участник", "No access: you are no longer a member"), color = Color(0xFFFF8C8C), fontSize = 11.sp)
                         }
                     }
                 }
             }
         }
-      }
-      if (tab != "INVITES") {
-          FloatingActionButton(
-              onClick = { newChatInitialQuery = ""; newChatOpen = true },
-              modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 22.dp),
-              containerColor = Accent,
-              contentColor = Color(0xFF071117),
-          ) { Text("+", fontSize = 28.sp, fontWeight = FontWeight.Normal) }
-      }
+        if (tab != "INVITES") {
+            FloatingActionButton(
+                onClick = { newChatInitialQuery = ""; newChatOpen = true },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 22.dp),
+                containerColor = Accent,
+                contentColor = Color(0xFF071117),
+                shape = RoundedCornerShape(19.dp),
+            ) { Text("+", fontSize = 28.sp, fontWeight = FontWeight.Normal) }
+        }
     }
     if (friendsOpen) {
         FriendsDialog(
@@ -1056,6 +1172,46 @@ private fun ThreadListScreen(
             onDismiss = { newChatOpen = false; newChatInitialQuery = "" },
             onCreated = { threadId -> newChatOpen = false; newChatInitialQuery = ""; onNewChatCreated(threadId) },
         )
+    }
+}
+
+@Composable
+private fun ThreadAvatar(title: String, seed: Long, size: androidx.compose.ui.unit.Dp = 48.dp) {
+    val avatarColors = listOf(
+        Color(0xFF28516A), Color(0xFF4A3F78), Color(0xFF27665D),
+        Color(0xFF76513A), Color(0xFF37557D), Color(0xFF6D3E5D),
+    )
+    val color = avatarColors[Math.floorMod(seed, avatarColors.size.toLong()).toInt()]
+    Surface(
+        modifier = Modifier.size(size),
+        shape = RoundedCornerShape(size * 0.34f),
+        color = color,
+        tonalElevation = 2.dp,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = title.trim().firstOrNull()?.uppercase() ?: "G",
+                color = Color.White,
+                fontSize = if (size < 44.dp) 15.sp else 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyStateCard(message: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = PanelBackground.copy(alpha = 0.72f),
+        tonalElevation = 1.dp,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("◇", color = Accent, fontSize = 28.sp, fontWeight = FontWeight.Light)
+            Spacer(Modifier.height(6.dp))
+            Text(message, color = Muted, fontSize = 13.sp)
+        }
     }
 }
 
@@ -1615,22 +1771,31 @@ private fun ConversationScreen(
                 .onSuccess { data -> senderNames = data.members.associate { it.accountId to it.username } }
         }
     }
-    Column(Modifier.fillMaxSize().background(AppBackground).swipeActions(onSwipeLeft = onBack, onSwipeUp = onRefresh)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(AppBackground, AppBackground.copy(alpha = 0.97f), PanelBackground.copy(alpha = 0.38f)))).swipeActions(onSwipeRight = onBack)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().swipeActions(onSwipeDown = onRefresh),
+            color = PanelBackground.copy(alpha = 0.86f),
+            tonalElevation = 4.dp,
+            shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp),
         ) {
-            TextButton(onClick = onBack) { Text(tr("← Назад", "← Back")) }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TextButton(onClick = onBack) { Text("‹", color = Accent, fontSize = 28.sp) }
+            ThreadAvatar(title = thread.title, seed = thread.id, size = 40.dp)
             Column(Modifier.weight(1f)) {
-                Text(localizedThreadTitle(thread.title), fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(localizedThreadTitle(thread.title), fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(
-                    "${if (thread.isDm) tr("Личный чат", "Direct message") else tr("Групповой чат", "Group chat")} · ID ${thread.id}${if (encryptionEnabled) " · 🔒" else ""}",
+                    "${if (thread.isDm) tr("Личный чат", "Direct message") else tr("Групповой чат", "Group chat")} · #${thread.id}${if (encryptionEnabled) " · 🔒" else ""}",
                     color = Muted,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
+                    maxLines = 1,
                 )
             }
-            if (!thread.isDm) TextButton(onClick = { groupDialogOpen = true }) { Text(tr("Группа", "Group")) }
-            TextButton(onClick = onRefresh, enabled = !refreshing) { Text(if (refreshing) "…" else "↻") }
+            if (!thread.isDm) TextButton(onClick = { groupDialogOpen = true }) { Text(tr("Группа", "Group"), fontSize = 11.sp) }
+            TextButton(onClick = onRefresh, enabled = !refreshing) { Text(if (refreshing) "…" else "↻", color = Accent, fontSize = 18.sp) }
             Box {
                 TextButton(onClick = { actionsMenuOpen = true }) { Text("⋮", color = Accent, fontSize = 22.sp) }
                 DropdownMenu(expanded = actionsMenuOpen, onDismissRequest = { actionsMenuOpen = false }) {
@@ -1666,14 +1831,15 @@ private fun ConversationScreen(
                 }
             }
         }
-        Divider(color = Color(0xFF2C3949))
+        }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 2.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(tr("Сообщений: ${messages.size}", "Messages: ${messages.size}"), color = Muted, fontSize = 10.sp)
         }
-        if (searchOpen) {
+        AnimatedVisibility(visible = searchOpen, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(value = searchText, onValueChange = { searchText = it }, modifier = Modifier.weight(1f), singleLine = true, label = { Text(tr("Поиск сообщения", "Search messages")) })
                 TextButton(onClick = {
@@ -1688,9 +1854,13 @@ private fun ConversationScreen(
                 singleLine = true,
                 label = { Text(tr("Дата (ГГГГ-ММ-ДД)", "Date (YYYY-MM-DD)")) },
                 placeholder = { Text("2026-12-24") },
+                shape = RoundedCornerShape(18.dp),
             )
+            }
         }
-        StatusLine(error = error, info = null)
+        AnimatedVisibility(visible = !error.isNullOrBlank(), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            StatusLine(error = error, info = null)
+        }
 
         if (messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
@@ -1740,16 +1910,22 @@ private fun ConversationScreen(
                             horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
                         ) {
                             Card(
-                                modifier = Modifier.fillMaxWidth(0.82f).widthIn(max = 420.dp).combinedClickable(
+                                modifier = Modifier.fillMaxWidth(0.84f).widthIn(max = 440.dp).animateContentSize().combinedClickable(
                                     onClick = {},
                                     onLongClick = { messageActionTarget = message },
                                 ),
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (isMine) Color(0xFF174354) else PanelBackground,
                                 ),
-                                shape = RoundedCornerShape(15.dp),
+                                shape = RoundedCornerShape(
+                                    topStart = 19.dp,
+                                    topEnd = 19.dp,
+                                    bottomEnd = if (isMine) 6.dp else 19.dp,
+                                    bottomStart = if (isMine) 19.dp else 6.dp,
+                                ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                             ) {
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp)) {
                                     Text(senderLabel, color = if (isMine) Accent else Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.height(4.dp))
                                     GdMessageContent(MessageEncryption.decryptOrOriginal(message.text), giphyApiKey, klipyAppKey)
@@ -1773,9 +1949,16 @@ private fun ConversationScreen(
             }
         }
 
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = PanelBackground.copy(alpha = 0.96f),
+            tonalElevation = 4.dp,
+        ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             TextButton(onClick = { emotePickerOpen = true }) {
                 GdEmoteIcon(GdEmotesByName.getValue("easy"), iconSize = 28.dp)
@@ -1788,8 +1971,8 @@ private fun ConversationScreen(
                 placeholder = { Text(tr("Сообщение…", "Message…")) },
                 maxLines = 4,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                shape = RoundedCornerShape(18.dp),
             )
-            Spacer(Modifier.size(8.dp))
             Button(
                 onClick = onSend,
                 enabled = draft.isNotBlank() && !sending && emoteCount <= GD_MAX_MESSAGE_EMOTES &&
@@ -1797,6 +1980,7 @@ private fun ConversationScreen(
             ) {
                 Text(if (sending) "…" else tr("Отпр.", "Send"))
             }
+        }
         }
         if (emotePickerOpen) {
             GdEmotePickerDialog(

@@ -464,6 +464,312 @@ class GdApi {
             raw
         }
 
+    /** Geometry Dash level browser, using the official search/filter parameters. */
+    suspend fun browseLevels(
+        session: AccountSession, query: String = "", sort: Int = 4, page: Int = 0,
+        difficulty: Int? = null, length: Int? = null, demonFilter: Int? = null,
+        userId: Long? = null, followedIds: List<Long> = emptyList(),
+    ): List<GdBrowserLevel> = withContext(Dispatchers.IO) {
+        val normalizedQuery = query.trim()
+        if (sort == 12 && normalizedQuery.isBlank() && followedIds.isEmpty()) return@withContext emptyList()
+        // type=5 is mandatory for a creator page; the str value must be Player ID,
+        // not Account ID. Numeric normal searches use type=10 (explicit level IDs).
+        val queryType = when {
+            userId != null -> 5
+            normalizedQuery.isBlank() -> sort
+            normalizedQuery.matches(Regex("\\d+(\\s*,\\s*\\d+)*")) -> 10
+            else -> 0
+        }
+        val fields = authFields(session).apply {
+            add("type" to queryType.toString())
+            when {
+                userId != null -> add("str" to userId.toString())
+                normalizedQuery.isNotBlank() -> add("str" to normalizedQuery)
+            }
+            if (sort == 31 && userId == null) add("hypeSecret" to "1")
+            difficulty?.let { add("diff" to it.toString()) }
+            length?.let { add("len" to it.toString()) }
+            demonFilter?.let { add("demonFilter" to it.toString()) }
+            if (sort == 12 && followedIds.isNotEmpty()) add("followed" to followedIds.joinToString(","))
+            add("page" to page.toString()); add("total" to "0")
+            add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("getGJLevels21.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        if (raw.trim() == "-1") emptyList() else parseGdLevels(raw)
+    }
+
+    /** Fetches the actual in-game Geometry Dash notification feed. */
+    suspend fun getGameNotifications(session: AccountSession, page: Int = 0, total: Int = 20): List<GdGameNotification> = withContext(Dispatchers.IO) {
+        val fields = authFields(session).apply {
+            add("mask" to "65535")
+            add("page" to page.coerceAtLeast(0).toString())
+            add("total" to total.coerceIn(1, 100).toString())
+            add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("getGJNotifications.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        if (raw.trim() == "-1") throw GdApiException("Не удалось загрузить уведомления Geometry Dash.", raw)
+        parseGdNotifications(raw)
+    }
+
+    /** Search public Geometry Dash level lists by name or browse the global list feeds. */
+    suspend fun searchLevelLists(
+        session: AccountSession,
+        query: String = "",
+        sort: Int = 2,
+        page: Int = 0,
+    ): List<GdLevelList> = withContext(Dispatchers.IO) {
+        val normalizedQuery = query.trim()
+        val searchType = gdLevelListSearchType(normalizedQuery, sort)
+        val fields = authFields(session).apply {
+            add("type" to searchType.toString())
+            if (normalizedQuery.isNotBlank()) add("str" to normalizedQuery)
+            add("page" to page.coerceAtLeast(0).toString())
+            add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("getGJLevelLists.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        if (raw.trim() == "-1") emptyList() else parseGdLevelLists(raw)
+    }
+
+    /** Fetches lists published by a Geometry Dash account (type 5; str is Account ID). */
+    suspend fun getUserLevelLists(session: AccountSession, accountId: Long = session.accountId, page: Int = 0): List<GdLevelList> = withContext(Dispatchers.IO) {
+        require(accountId > 0L) { "Некорректный Account ID." }
+        val fields = authFields(session).apply {
+            add("str" to accountId.toString())
+            add("type" to "5")
+            add("page" to page.coerceAtLeast(0).toString())
+            add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("getGJLevelLists.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        if (raw.trim() == "-1") emptyList() else parseGdLevelLists(raw)
+    }
+
+    suspend fun getBrowserProfile(session: AccountSession, accountId: Long): GdBrowserPlayer = withContext(Dispatchers.IO) {
+        require(accountId > 0L) { "Некорректный Account ID." }
+        val fields = authFields(session).apply {
+            add("targetAccountID" to accountId.toString()); add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("getGJUserInfo20.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        parseGdPlayer(raw.substringBefore('#')) ?: throw GdApiException("Профиль не найден или скрыт.", raw)
+    }
+
+    suspend fun browsePlayers(session: AccountSession, query: String): List<GdBrowserPlayer> = withContext(Dispatchers.IO) {
+        require(query.isNotBlank()) { "Введи имя или ID игрока." }
+        val fields = authFields(session).apply {
+            add("str" to query.trim()); add("page" to "0"); add("total" to "0")
+            add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("getGJUsers20.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        raw.substringBefore('#').split('|').mapNotNull(::parseGdPlayer)
+    }
+
+    suspend fun getLevelDetail(session: AccountSession, level: GdBrowserLevel): GdLevelDetail = withContext(Dispatchers.IO) {
+        val rs = randomToken(10)
+        val chk = GdProtocol.generateChk(
+            listOf(level.id.toString(), "0", rs, session.accountId.toString(), session.udid, session.uuid.toString()),
+            "xI25fpAapCQg", "29481"
+        )
+        val fields = authFields(session).apply {
+            // inc=1 raises the public download counter; opening a detail page must not.
+            add("levelID" to level.id.toString()); add("inc" to "0"); add("rs" to rs)
+            add("chk" to chk); add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("downloadGJLevel22.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        val data = parseGdKeyValues(raw.substringBefore('#'))
+        if (data.isEmpty() || raw.trim() in setOf("-1", "-2")) throw GdApiException("Не удалось загрузить данные уровня.", raw)
+        val objectCount = data["45"]?.toIntOrNull() ?: 0
+        val updatedLevel = level.copy(
+            description = GdProtocol.decodeBase64(data["3"]).ifBlank { level.description },
+            // k69 is a client save flag; the online server level object exposes object count instead.
+            highDetail = objectCount >= 40_000,
+            // In the online Level Object, key 40 is the Low Detail Mode flag.
+            hasLowDetailMode = data["40"] == "1",
+            // The on/off toggle is a local saved-level property and is not returned by the online endpoint.
+            lowDetailModeEnabled = false,
+            demonType = data["43"]?.toIntOrNull() ?: level.demonType,
+        )
+        val copyAccess = parseGdCopyAccess(data["27"])
+        GdLevelDetail(
+            level = updatedLevel,
+            password = copyAccess.password,
+            levelString = GdProtocol.decodeGzipBase64(data["4"]), uploaded = data["28"].orEmpty(), updated = data["29"].orEmpty(),
+            objects = objectCount,
+            copyable = copyAccess.copyable,
+            copyPasswordValue = copyAccess.encodedValue,
+        )
+    }
+
+    suspend fun getLevelComments(session: AccountSession, levelId: Long, page: Int = 0, sortLikes: Boolean = false): List<GdLevelComment> = withContext(Dispatchers.IO) {
+        val fields = authFields(session).apply {
+            add("levelID" to levelId.toString()); add("page" to page.toString())
+            add("total" to "0"); add("mode" to if (sortLikes) "1" else "0")
+            add("count" to "20"); add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("getGJComments21.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        parseGdComments(raw)
+    }
+
+    suspend fun postLevelComment(session: AccountSession, levelId: Long, text: String): String = withContext(Dispatchers.IO) {
+        require(text.isNotBlank() && text.length <= 100) { "Комментарий к уровню должен быть от 1 до 100 символов." }
+        val encoded = GdProtocol.encodeUrlSafeBase64(text.trim())
+        val chk = GdProtocol.generateChk(listOf(session.username, encoded, levelId.toString(), "0", "0"), "xPT6iUrtws0J")
+        val fields = authFields(session).apply {
+            add("userName" to session.username); add("comment" to encoded); add("levelID" to levelId.toString())
+            add("percent" to "0"); add("chk" to chk); add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("uploadGJComment21.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        if (raw.trim().toLongOrNull() == null || raw.trim().startsWith("-")) throw GdApiException("Geometry Dash не принял комментарий.", raw)
+        raw.trim()
+    }
+
+    suspend fun getAccountComments(session: AccountSession, accountId: Long, page: Int = 0): List<GdAccountComment> = withContext(Dispatchers.IO) {
+        val fields = baseFields(DeviceIdentity(session.udid, session.uuid)).apply {
+            add("accountID" to accountId.toString()); add("page" to page.toString())
+            add("count" to "20"); add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("getGJAccountComments20.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        parseGdAccountComments(raw)
+    }
+
+    /** Loads public level-comment history for a player. Geometry Dash requires Player ID, not Account ID. */
+    suspend fun getPlayerLevelComments(
+        session: AccountSession, userId: Long, page: Int = 0, mostLiked: Boolean = false,
+    ): List<GdPlayerLevelComment> = withContext(Dispatchers.IO) {
+        require(userId > 0L) { "Некорректный Player ID." }
+        val fields = authFields(session).apply {
+            add("userID" to userId.toString())
+            add("page" to page.coerceAtLeast(0).toString())
+            add("mode" to (if (mostLiked) "1" else "0"))
+            add("total" to "0")
+            add("count" to "20")
+            add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("getGJCommentHistory.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        if (raw.trim() == "-1") emptyList() else parseGdPlayerLevelComments(raw)
+    }
+
+    suspend fun postAccountComment(session: AccountSession, text: String): String = withContext(Dispatchers.IO) {
+        require(text.isNotBlank() && text.length <= 140) { "Пост профиля должен быть от 1 до 140 символов." }
+        val encoded = GdProtocol.encodeUrlSafeBase64(text.trim())
+        val chk = GdProtocol.generateChk(listOf(session.username, encoded, "0", "0", "1"), "xPT6iUrtws0J")
+        val fields = authFields(session).apply {
+            add("userName" to session.username); add("comment" to encoded); add("cType" to "1")
+            add("chk" to chk); add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("uploadGJAccComment20.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        if (raw.trim().toLongOrNull() == null || raw.trim().startsWith("-")) throw GdApiException("Geometry Dash не принял пост профиля.", raw)
+        raw.trim()
+    }
+
+    suspend fun getFollowingIds(session: AccountSession): List<Long> = withContext(Dispatchers.IO) {
+        val fields = authFields(session).apply { add("ack" to "1"); add("secret" to BuildConfig.GD_API_SECRET) }
+        val raw = post("getGJFollowing.php", fields).trim()
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        if (raw == "0" || raw.isBlank() || raw == "-1") emptyList() else raw.split(',').mapNotNull { it.toLongOrNull() }
+    }
+
+    suspend fun setFollowing(session: AccountSession, targetAccountId: Long, follow: Boolean) = withContext(Dispatchers.IO) {
+        require(targetAccountId > 0L && targetAccountId != session.accountId)
+        val fields = authFields(session).apply {
+            add("targetAccountID" to targetAccountId.toString()); add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post(if (follow) "followGJUser.php" else "unfollowGJUser.php", fields)
+        if (raw.trim() != "1") throw GdApiException("Не удалось ${if (follow) "подписаться" else "отписаться"} в Geometry Dash.", raw)
+    }
+
+    suspend fun setLevelLike(session: AccountSession, levelId: Long, like: Boolean) = withContext(Dispatchers.IO) {
+        setGdItemLike(session, itemId = levelId, type = 1, like = like, special = 0L)
+    }
+
+    /** Rates a level comment. For type=2, Geometry Dash expects the parent level ID in `special`. */
+    suspend fun setLevelCommentLike(session: AccountSession, levelId: Long, commentId: Long, like: Boolean) = withContext(Dispatchers.IO) {
+        require(levelId > 0L && commentId > 0L) { "Некорректный ID уровня или комментария." }
+        setGdItemLike(session, itemId = commentId, type = 2, like = like, special = levelId)
+    }
+
+    private suspend fun setGdItemLike(
+        session: AccountSession,
+        itemId: Long,
+        type: Int,
+        like: Boolean,
+        special: Long,
+    ) {
+        val rs = randomToken(10)
+        val likeValue = if (like) "1" else "0"
+        // CHK order is special, itemID, like, type, RS, accountID, UDID, UUID.
+        val chk = GdProtocol.generateChk(
+            listOf(special.toString(), itemId.toString(), likeValue, type.toString(), rs, session.accountId.toString(), session.udid, session.uuid.toString()),
+            "ysg6pUrtjn0J"
+        )
+        val fields = authFields(session).apply {
+            add("itemID" to itemId.toString()); add("type" to type.toString()); add("like" to likeValue)
+            add("special" to special.toString()); add("rs" to rs); add("chk" to chk); add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("likeGJItem211.php", fields)
+        if (raw.trim() != "1") throw GdApiException("Geometry Dash не принял оценку.", raw)
+    }
+
+    suspend fun getLevelLeaderboard(session: AccountSession, levelId: Long, platformer: Boolean = false): List<GdLevelScore> = withContext(Dispatchers.IO) {
+        val fields = authFields(session).apply {
+            add("levelID" to levelId.toString())
+            add("type" to "1") // global Top leaderboard
+            if (platformer) { add("plat" to "1"); add("mode" to "0") }
+            add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post(if (platformer) "getGJLevelScoresPlat.php" else "getGJLevelScores211.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        raw.substringBefore('#').split('|').mapNotNull { row ->
+            val v = parseGdKeyValues(row)
+            val name = v["1"] ?: return@mapNotNull null
+            GdLevelScore(
+                username = name,
+                accountId = v["16"]?.toLongOrNull() ?: 0L,
+                percent = v["3"]?.toIntOrNull() ?: 0,
+                age = v["42"].orEmpty(),
+                rank = v["6"]?.toIntOrNull() ?: 0,
+            )
+        }
+    }
+
+    suspend fun createLevelList(session: AccountSession, name: String, description: String, levelIds: List<Long>): Long = withContext(Dispatchers.IO) {
+        require(name.isNotBlank() && levelIds.isNotEmpty()) { "Добавь название и хотя бы один уровень." }
+        val seed2 = randomToken(5)
+        val sample = levelIds.joinToString(",")
+        val seedMaterial = if (sample.length >= 50) {
+            val step = (sample.length / 50).coerceAtLeast(1)
+            buildString { for (i in 0 until 50) append(sample[(step * i).coerceAtMost(sample.lastIndex)]) }
+        } else sample
+        val seedSource = (seedMaterial + session.accountId.toString()).toByteArray()
+        val hash = java.security.MessageDigest.getInstance("SHA-1").digest(seedSource).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val xor = ByteArray(hash.length) { i -> (hash[i].code xor seed2[i % seed2.length].code).toByte() }
+        val seed = java.util.Base64.getUrlEncoder().encodeToString(xor)
+        val fields = authFields(session).apply {
+            add("listID" to "0"); add("listName" to name.trim())
+            add("listDesc" to GdProtocol.encodeUrlSafeBase64(description.trim()))
+            add("listLevels" to levelIds.distinct().joinToString(",")); add("difficulty" to "-1")
+            add("listVersion" to "0"); add("original" to "0"); add("unlisted" to "0")
+            add("seed" to seed); add("seed2" to seed2); add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("uploadGJLevelList.php", fields).trim()
+        raw.toLongOrNull()?.takeIf { it > 0L } ?: throw GdApiException("Не удалось опубликовать список уровней.", raw)
+    }
+
+    private fun randomToken(size: Int): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+        return buildString(size) { repeat(size) { append(alphabet[SecureRandom().nextInt(alphabet.length)]) } }
+    }
+
     private fun authFields(session: AccountSession): MutableList<Pair<String, String>> =
         baseFields(DeviceIdentity(session.udid, session.uuid)).apply {
             add("accountID" to session.accountId.toString())

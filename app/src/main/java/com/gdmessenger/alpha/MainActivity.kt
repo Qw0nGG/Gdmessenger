@@ -13,18 +13,23 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.animateContentSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +39,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -54,6 +61,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -74,9 +83,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -105,6 +116,8 @@ import com.gdmessenger.alpha.data.GdFriendRequest
 import com.gdmessenger.alpha.data.GdThreadInvite
 import com.gdmessenger.alpha.data.GdUserSearch
 import com.gdmessenger.alpha.data.GdLegacyMessage
+import com.gdmessenger.alpha.data.GdGameNotification
+import com.gdmessenger.alpha.data.GdPlayerLevelComment
 import com.gdmessenger.alpha.data.GdProtocol
 import com.gdmessenger.alpha.data.SessionStore
 import com.gdmessenger.alpha.data.MessageEncryption
@@ -115,10 +128,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private var AppBackground by mutableStateOf(Color(0xFF10151D))
-private var PanelBackground by mutableStateOf(Color(0xFF1A2330))
-private var Accent by mutableStateOf(Color(0xFF42D7F5))
-private var Muted by mutableStateOf(Color(0xFF9BAABD))
+// Telegram-style color scheme
+private var AppBackground by mutableStateOf(Color(0xFF0E1621))
+private var PanelBackground by mutableStateOf(Color(0xFF17212B))
+private var ChatBackground by mutableStateOf(Color(0xFF0E1621))
+private var Accent by mutableStateOf(Color(0xFF5288C1))
+private var Muted by mutableStateOf(Color(0xFF8A95A0))
+private var IncomingBubble by mutableStateOf(Color(0xFF182533))
+private var OutgoingBubble by mutableStateOf(Color(0xFF2B5278))
+private var Divider by mutableStateOf(Color(0xFF0F1A25))
 internal var AppLanguage by mutableStateOf("ru")
 internal fun tr(ru: String, en: String): String = if (AppLanguage == "en") en else ru
 
@@ -342,6 +360,7 @@ private fun MessengerRoot() {
     var threadInvites by remember { mutableStateOf<List<GdThreadInvite>>(emptyList()) }
     var friendRequests by remember { mutableStateOf<List<GdFriendRequest>>(emptyList()) }
     var selectedThread by remember { mutableStateOf<GdThread?>(null) }
+    var conversationProfileTarget by remember { mutableStateOf<Long?>(null) }
     var messages by remember { mutableStateOf<List<GdMessage>>(emptyList()) }
     var rawMessageResponse by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
@@ -383,10 +402,24 @@ private fun MessengerRoot() {
         val prefs = context.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE)
         val dark = prefs.getBoolean("dark", true)
         AppLanguage = prefs.getString("language", "ru") ?: "ru"
-        Accent = Color(prefs.getLong("accent", 0xFF42D7F5L))
-        AppBackground = if (dark) Color(0xFF10151D) else Color(0xFFF3F5F8)
-        PanelBackground = if (dark) Color(0xFF1A2330) else Color.White
-        Muted = if (dark) Color(0xFF9BAABD) else Color(0xFF596579)
+        Accent = Color(prefs.getLong("accent", 0xFF5288C1L))
+        if (dark) {
+            AppBackground = Color(0xFF0E1621)
+            PanelBackground = Color(0xFF17212B)
+            ChatBackground = Color(0xFF0E1621)
+            Muted = Color(0xFF8A95A0)
+            IncomingBubble = Color(0xFF182533)
+            OutgoingBubble = Color(0xFF2B5278)
+            Divider = Color(0xFF0F1A25)
+        } else {
+            AppBackground = Color(0xFFFFFFFF)
+            PanelBackground = Color(0xFFFFFFFF)
+            ChatBackground = Color(0xFFF4F4F5)
+            Muted = Color(0xFF707579)
+            IncomingBubble = Color(0xFFFFFFFF)
+            OutgoingBubble = Color(0xFFEFFFDE)
+            Divider = Color(0xFFE7E8EA)
+        }
     }
 
     LaunchedEffect(sessionStore) {
@@ -565,6 +598,12 @@ private fun MessengerRoot() {
                 refreshing = refreshing,
                 error = error,
                 info = info,
+                encryptionDefault = encryptionDefault,
+                onSaveEncryptionDefault = { value -> encryptionDefault = value; encryptionRevision++ },
+                onGifKeysSaved = { giphy, klipy ->
+                    gifPrefs.edit().putString("giphy_api_key", giphy).putString("klipy_app_key", klipy).apply()
+                    gifCredentialsRevision++
+                },
                 onRefresh = { loadThreads(current) },
                 onSelect = { thread ->
                     error = null
@@ -642,6 +681,8 @@ private fun MessengerRoot() {
                 sending = sending,
                 error = error,
                 info = info,
+                onInfo = { info = it },
+                onOpenProfile = { accountId -> conversationProfileTarget = accountId },
                 showDiagnostics = showDiagnostics,
                 rawResponse = rawMessageResponse,
                 encryptionEnabled = encryptionEnabledForThread,
@@ -807,6 +848,13 @@ private fun MessengerRoot() {
         }
     }
 
+    if (session != null && conversationProfileTarget != null) {
+        GdBrowserHub(
+            api = api, session = session!!, onDismiss = { conversationProfileTarget = null },
+            startPage = "profile", initialAccountId = conversationProfileTarget!!,
+        )
+    }
+
     if (showExitConfirm) {
         AlertDialog(
             onDismissRequest = { showExitConfirm = false },
@@ -916,6 +964,9 @@ private fun ThreadListScreen(
     refreshing: Boolean,
     error: String?,
     info: String?,
+    encryptionDefault: Boolean,
+    onSaveEncryptionDefault: (Boolean) -> Unit,
+    onGifKeysSaved: (String, String) -> Unit,
     onRefresh: () -> Unit,
     onSelect: (GdThread) -> Unit,
     onAcceptThreadInvite: (GdThreadInvite) -> Unit,
@@ -933,6 +984,24 @@ private fun ThreadListScreen(
     var legacyOpen by remember { mutableStateOf(false) }
     var chatSearchOpen by remember { mutableStateOf(false) }
     var chatQuery by remember { mutableStateOf("") }
+    var browserOpen by remember { mutableStateOf(false) }
+    var browserStartPage by remember { mutableStateOf("browser") }
+    var browserTargetAccountId by remember { mutableStateOf(session.accountId) }
+    var gameNotifications by remember { mutableStateOf<List<GdGameNotification>>(emptyList()) }
+    var gameNotificationsOpen by remember { mutableStateOf(false) }
+    var gameNotificationsLoading by remember { mutableStateOf(false) }
+    var gameNotificationsError by remember { mutableStateOf<String?>(null) }
+    val notificationScope = rememberCoroutineScope()
+    fun refreshGameNotifications() {
+        notificationScope.launch {
+            gameNotificationsLoading = true
+            gameNotificationsError = null
+            try { gameNotifications = api.getGameNotifications(session) }
+            catch (e: Exception) { gameNotificationsError = e.message ?: tr("Не удалось загрузить уведомления Geometry Dash.", "Could not load Geometry Dash notifications.") }
+            finally { gameNotificationsLoading = false }
+        }
+    }
+    LaunchedEffect(session.accountId) { refreshGameNotifications() }
     val visibleThreads = remember(threads, tab, chatQuery) {
         threads.filter { thread ->
             val tabMatch = when (tab) {
@@ -949,46 +1018,71 @@ private fun ThreadListScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(AppBackground, AppBackground.copy(alpha = 0.96f), PanelBackground.copy(alpha = 0.48f)))),
+            .background(AppBackground),
     ) {
         Column(Modifier.fillMaxSize()) {
+            // Telegram-style header with shadow
             Surface(
                 modifier = Modifier.fillMaxWidth().swipeActions(onSwipeDown = onRefresh),
-                color = PanelBackground.copy(alpha = 0.76f),
-                shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp),
-                tonalElevation = 4.dp,
+                color = PanelBackground,
+                shadowElevation = 2.dp,
             ) {
-                Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Surface(color = Accent.copy(alpha = 0.16f), shape = RoundedCornerShape(9.dp)) {
-                                    Text("GD", modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                                }
-                                Text(tr("Беседы", "Chats"), fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-                            }
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                "$username  ·  ${threads.size} ${tr("чатов", "chats")}  ·  $unreadTotal ${tr("непрочитанных", "unread")}",
-                                color = Muted,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                            )
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        // Гамбургер меню (в Telegram слева)
+                        IconButton(onClick = { settingsOpen = true }) {
+                            Text("☰", fontSize = 28.sp, color = MaterialTheme.colorScheme.onSurface)
                         }
-                        TextButton(onClick = { chatSearchOpen = !chatSearchOpen; if (!chatSearchOpen) chatQuery = "" }) {
-                            Text(if (chatSearchOpen) "✕" else "⌕", color = Accent, fontSize = 23.sp)
+
+                        Text(
+                            tr("GD Messenger", "GD Messenger"),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f).padding(start = 8.dp)
+                        )
+
+                        // Native Geometry Dash notification feed, immediately left of chat search.
+                        Box {
+                            IconButton(onClick = { gameNotificationsOpen = true; refreshGameNotifications() }) {
+                                Text("🔔", fontSize = 20.sp)
+                            }
+                            val newNotifications = gameNotifications.count { it.isNew }
+                            if (newNotifications > 0) {
+                                Surface(
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 2.dp),
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    color = Color(0xFFE45B65),
+                                ) {
+                                    Text(
+                                        if (newNotifications > 99) "99+" else newNotifications.toString(),
+                                        color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                        }
+                        // Поиск
+                        IconButton(onClick = { chatSearchOpen = !chatSearchOpen; if (!chatSearchOpen) chatQuery = "" }) {
+                            Text(if (chatSearchOpen) "✕" else "🔍", fontSize = 20.sp)
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+
+                    // Кнопки быстрого доступа
                     Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        FilledTonalButton(onClick = { friendsOpen = true }) { Text(tr("Друзья", "Friends"), maxLines = 1) }
-                        TextButton(onClick = { legacyOpen = true }) { Text("Legacy", color = Muted, maxLines = 1) }
-                        TextButton(onClick = { settingsOpen = true }) { Text(tr("Настройки", "Settings"), color = Accent, maxLines = 1) }
-                        TextButton(onClick = onRefresh, enabled = !refreshing) { Text(if (refreshing) "…" else "↻", color = Accent, fontSize = 19.sp) }
+                        OutlinedButton(onClick = { friendsOpen = true }, modifier = Modifier.weight(1f)) {
+                            Text(tr("Друзья", "Friends"), maxLines = 1, fontSize = 13.sp)
+                        }
+                        OutlinedButton(onClick = { legacyOpen = true }, modifier = Modifier.weight(1f)) {
+                            Text("Legacy", maxLines = 1, fontSize = 13.sp)
+                        }
                     }
                 }
             }
@@ -1097,48 +1191,162 @@ private fun ThreadListScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(visibleThreads, key = { it.id }) { thread ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth().animateContentSize().clickable(enabled = !thread.isRemoved) { onSelect(thread) },
-                            colors = CardDefaults.cardColors(containerColor = PanelBackground.copy(alpha = 0.96f)),
-                            shape = RoundedCornerShape(21.dp),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        // Telegram-style chat card
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !thread.isRemoved) { onSelect(thread) },
+                            color = Color.Transparent,
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    ThreadAvatar(title = thread.title, seed = thread.id)
-                                    Column(Modifier.weight(1f)) {
-                                        Text(localizedThreadTitle(thread.title), fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
-                                        Text(localizedThreadPreview(thread.preview).ifBlank { tr("Нет текста предпросмотра", "No preview") }, color = Muted, maxLines = 2, fontSize = 12.sp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                if (thread.isDm && thread.accountId > 0L) {
+                                    GdLocalAvatar(thread.accountId, thread.title, 56.dp)
+                                } else {
+                                    GdLocalAvatar(thread.id, thread.title, 56.dp, storageKey = "group_${thread.id}")
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            localizedThreadTitle(thread.title),
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 16.sp,
+                                            maxLines = 1,
+                                            modifier = Modifier.weight(1f)
+                                        )
+
+                                        // Время последнего сообщения
+                                        Text(
+                                            "12:34", // TODO: format timestamp
+                                            color = Muted,
+                                            fontSize = 13.sp
+                                        )
                                     }
-                                    if (thread.unreadCount > 0) {
-                                        Surface(color = Accent, shape = RoundedCornerShape(30.dp)) {
-                                            Text(thread.unreadCount.toString(), color = Color(0xFF071117), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            localizedThreadPreview(thread.preview).ifBlank { tr("Нет текста предпросмотра", "No preview") },
+                                            color = Muted,
+                                            maxLines = 1,
+                                            fontSize = 14.sp,
+                                            modifier = Modifier.weight(1f)
+                                        )
+
+                                        // Счётчик непрочитанных
+                                        if (thread.unreadCount > 0) {
+                                            Surface(
+                                                color = Accent,
+                                                shape = androidx.compose.foundation.shape.CircleShape
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        thread.unreadCount.toString(),
+                                                        color = Color.White,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
+
+                                    // Индикаторы pin/mute
+                                    if (thread.isPinned || thread.isMuted) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (thread.isPinned) {
+                                                Text("📌", fontSize = 12.sp)
+                                            }
+                                            if (thread.isMuted) {
+                                                Text("🔕", fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+
+                                    if (thread.isRemoved) {
+                                        Text(
+                                            tr("Нет доступа: вы больше не участник", "No access: you are no longer a member"),
+                                            color = Color(0xFFFF6B6B),
+                                            fontSize = 12.sp
+                                        )
+                                    }
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(if (thread.isDm) tr("ЛИЧНЫЙ ЧАТ", "DIRECT CHAT") else tr("ГРУППА", "GROUP"), color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-                                    if (thread.isPinned) Text("  ·  ${tr("ЗАКРЕПЛЕНО", "PINNED")}", color = Muted, fontSize = 9.sp)
-                                    if (thread.isMuted) Text("  ·  ${tr("БЕЗ ЗВУКА", "MUTED")}", color = Muted, fontSize = 9.sp)
-                                    Spacer(Modifier.weight(1f))
-                                    Text("#${thread.id}", color = Muted.copy(alpha = 0.75f), fontSize = 9.sp)
-                                }
-                                if (thread.isRemoved) Text(tr("Нет доступа: вы больше не участник", "No access: you are no longer a member"), color = Color(0xFFFF8C8C), fontSize = 11.sp)
                             }
                         }
+
+                        // Разделитель между чатами
+                        Divider(
+                            color = Divider,
+                            modifier = Modifier.padding(start = 82.dp)
+                        )
                     }
                 }
             }
         }
         if (tab != "INVITES") {
+            Column(
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                FloatingActionButton(
+                    onClick = { browserStartPage = "profile"; browserTargetAccountId = session.accountId; browserOpen = true },
+                    containerColor = PanelBackground, contentColor = Accent,
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                ) { GdLocalAvatar(session.accountId, session.username, 40.dp) }
+                FloatingActionButton(
+                    onClick = { browserStartPage = "lists"; browserTargetAccountId = session.accountId; browserOpen = true },
+                    containerColor = PanelBackground, contentColor = Accent,
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                ) { Text("☷", fontSize = 22.sp) }
+                FloatingActionButton(
+                    onClick = { browserStartPage = "browser"; browserTargetAccountId = session.accountId; browserOpen = true },
+                    containerColor = PanelBackground, contentColor = Accent,
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                ) { Text("🌐", fontSize = 22.sp) }
+            }
+            // New chat action
             FloatingActionButton(
                 onClick = { newChatInitialQuery = ""; newChatOpen = true },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 22.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
                 containerColor = Accent,
-                contentColor = Color(0xFF071117),
-                shape = RoundedCornerShape(19.dp),
-            ) { Text("+", fontSize = 28.sp, fontWeight = FontWeight.Normal) }
+                contentColor = Color.White,
+                shape = androidx.compose.foundation.shape.CircleShape,
+            ) {
+                Text("✎", fontSize = 26.sp, fontWeight = FontWeight.Normal)
+            }
         }
+    }
+    if (browserOpen) GdBrowserHub(api = api, session = session, onDismiss = { browserOpen = false }, startPage = browserStartPage, initialAccountId = browserTargetAccountId)
+    if (gameNotificationsOpen) {
+        GameNotificationsDialog(
+            notifications = gameNotifications,
+            loading = gameNotificationsLoading,
+            error = gameNotificationsError,
+            onRefresh = ::refreshGameNotifications,
+            onDismiss = { gameNotificationsOpen = false },
+        )
     }
     if (friendsOpen) {
         FriendsDialog(
@@ -1150,17 +1358,20 @@ private fun ThreadListScreen(
                 newChatInitialQuery = friend.username
                 newChatOpen = true
             },
+            onOpenProfile = { friend ->
+                friendsOpen = false
+                browserStartPage = "profile"
+                browserTargetAccountId = friend.accountId
+                browserOpen = true
+            },
         )
     }
     if (settingsOpen) SettingsDialog(
         onDismiss = { settingsOpen = false },
         onLogout = onLogout,
         encryptionDefault = encryptionDefault,
-        onSaveEncryptionDefault = { value -> encryptionDefault = value; encryptionRevision++ },
-        onGifKeysSaved = { giphy, klipy ->
-            gifPrefs.edit().putString("giphy_api_key", giphy).putString("klipy_app_key", klipy).apply()
-            gifCredentialsRevision++
-        },
+        onSaveEncryptionDefault = onSaveEncryptionDefault,
+        onGifKeysSaved = onGifKeysSaved,
     )
     if (legacyOpen) LegacyMessengerDialog(api = api, session = session, onDismiss = { legacyOpen = false })
     if (newChatOpen) {
@@ -1176,24 +1387,67 @@ private fun ThreadListScreen(
 }
 
 @Composable
+private fun MessageActionItem(
+    icon: String,
+    text: String,
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        color = Color.Transparent,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = icon,
+                fontSize = 22.sp,
+            )
+            Text(
+                text = text,
+                fontSize = 16.sp,
+                color = textColor,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ThreadAvatar(title: String, seed: Long, size: androidx.compose.ui.unit.Dp = 48.dp) {
+    // Telegram-style gradient avatars
     val avatarColors = listOf(
-        Color(0xFF28516A), Color(0xFF4A3F78), Color(0xFF27665D),
-        Color(0xFF76513A), Color(0xFF37557D), Color(0xFF6D3E5D),
+        Color(0xFFE17076) to Color(0xFFD55A5F), // Red
+        Color(0xFFFAA774) to Color(0xFFF89053), // Orange
+        Color(0xFF6EC9CB) to Color(0xFF53B9BC), // Cyan
+        Color(0xFF72D572) to Color(0xFF5AC55A), // Green
+        Color(0xFF8E85EE) to Color(0xFF7E75DD), // Purple
+        Color(0xFFEE7AAE) to Color(0xFFDD699D), // Pink
     )
-    val color = avatarColors[Math.floorMod(seed, avatarColors.size.toLong()).toInt()]
+    val (startColor, endColor) = avatarColors[Math.floorMod(seed, avatarColors.size.toLong()).toInt()]
+
     Surface(
         modifier = Modifier.size(size),
-        shape = RoundedCornerShape(size * 0.34f),
-        color = color,
-        tonalElevation = 2.dp,
+        shape = androidx.compose.foundation.shape.CircleShape,  // Круглая форма как в Telegram
+        color = Color.Transparent,
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.linearGradient(listOf(startColor, endColor))),
+            contentAlignment = Alignment.Center
+        ) {
             Text(
                 text = title.trim().firstOrNull()?.uppercase() ?: "G",
                 color = Color.White,
-                fontSize = if (size < 44.dp) 15.sp else 18.sp,
-                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (size < 44.dp) 16.sp else 20.sp,
+                fontWeight = FontWeight.Medium,
             )
         }
     }
@@ -1216,11 +1470,88 @@ private fun EmptyStateCard(message: String) {
 }
 
 @Composable
+private fun GameNotificationsDialog(
+    notifications: List<GdGameNotification>,
+    loading: Boolean,
+    error: String?,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Geometry Dash", modifier = Modifier.weight(1f))
+                TextButton(onClick = onRefresh, enabled = !loading) { Text("↻") }
+            }
+        },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (!error.isNullOrBlank()) ErrorText(error)
+                if (!loading && notifications.isEmpty() && error.isNullOrBlank()) {
+                    Text(tr("Игровых уведомлений пока нет.", "No game notifications yet."), color = Muted)
+                }
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 430.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(notifications, key = { it.id }) { notification ->
+                        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = PanelBackground)) {
+                            Row(Modifier.fillMaxWidth().padding(11.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                                Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                                    val emote = GdEmotesByName[notification.emoteIcon.lowercase()]
+                                    if (emote != null) GdEmoteIcon(emote, iconSize = 34.dp)
+                                    else Text(
+                                        when (notification.type) {
+                                            11 -> "⬇️"
+                                            13 -> "👥"
+                                            14 -> "🤝"
+                                            15 -> "⭐"
+                                            10 -> "🆕"
+                                            else -> "🔔"
+                                        }, fontSize = 24.sp,
+                                    )
+                                    if (notification.isNew) {
+                                        Surface(Modifier.align(Alignment.TopStart).size(8.dp), color = Color(0xFF65D58A), shape = androidx.compose.foundation.shape.CircleShape) {}
+                                    }
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        notification.title.ifBlank {
+                                            when (notification.type) {
+                                                11 -> tr("Загрузка уровня", "Level downloads")
+                                                13 -> tr("Подписчики", "Followers")
+                                                14 -> tr("Запрос дружбы принят", "Friend request accepted")
+                                                15 -> tr("Уровень получил оценку", "Level rated")
+                                                10 -> tr("Новый уровень", "New level")
+                                                else -> tr("Уведомление игры", "Game notification")
+                                            }
+                                        },
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                    )
+                                    if (notification.description.isNotBlank()) GdMessageText(notification.description)
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(notification.age, color = Muted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                                        if (notification.levelId > 0) Text("Level ${notification.levelId}", color = Accent, fontSize = 10.sp)
+                                        else if (notification.username.isNotBlank()) Text(notification.username, color = Accent, fontSize = 10.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("Закрыть", "Close")) } },
+    )
+}
+
+@Composable
 private fun FriendsDialog(
     api: GdApi,
     session: AccountSession,
     onDismiss: () -> Unit,
     onMessageFriend: (GdFriend) -> Unit,
+    onOpenProfile: (GdFriend) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var friends by remember { mutableStateOf<List<GdFriend>>(emptyList()) }
@@ -1241,17 +1572,29 @@ private fun FriendsDialog(
                 if (error != null) ErrorText(error!!)
                 if (!busy && friends.isEmpty() && error == null) Text(tr("Список друзей пуст.", "Your friends list is empty."), color = Muted)
                 friends.forEach { friend ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(friend.username, fontWeight = FontWeight.SemiBold)
-                            Text(tr("ID аккаунта ${friend.accountId}", "Account ID ${friend.accountId}"), color = Muted, fontSize = 10.sp)
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(Modifier.size(44.dp).clickable(enabled = !removing) { onOpenProfile(friend) }) {
+                            GdLocalAvatar(friend.accountId, friend.username, 44.dp)
                         }
-                        TextButton(onClick = { onMessageFriend(friend) }, enabled = !removing) {
-                            Text(tr("Написать другу", "Message friend"), color = Accent, fontSize = 11.sp)
+                        Column(
+                            Modifier.weight(1f).clickable(enabled = !removing) { onOpenProfile(friend) }.padding(vertical = 3.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(friend.username, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Account ID ${friend.accountId}", color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        TextButton(onClick = { pendingRemoval = friend }, enabled = !removing) {
-                            Text(tr("Удалить", "Remove"), color = Color(0xFFFF9B9B), fontSize = 11.sp)
-                        }
+                        Button(
+                            onClick = { onMessageFriend(friend) }, enabled = !removing,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                        ) { Text(tr("Чат", "Chat"), fontSize = 11.sp, maxLines = 1) }
+                        TextButton(
+                            onClick = { pendingRemoval = friend }, enabled = !removing,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 3.dp, vertical = 4.dp),
+                        ) { Text("✕", color = Color(0xFFFF9B9B), fontSize = 13.sp) }
                     }
                     Divider(color = Color(0xFF344354))
                 }
@@ -1305,7 +1648,6 @@ private fun SettingsDialog(
     val gifPrefs = remember { context.getSharedPreferences("gif_providers", android.content.Context.MODE_PRIVATE) }
     var giphyKey by remember { mutableStateOf(gifPrefs.getString("giphy_api_key", "") ?: "") }
     var klipyKey by remember { mutableStateOf(gifPrefs.getString("klipy_app_key", "") ?: "") }
-    val accents = listOf(0xFF42D7F5L to "Cyan", 0xFF8A7CFFL to "Violet", 0xFF67D391L to "Green", 0xFFFFB454L to "Orange", 0xFFFF7195L to "Pink")
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(tr("Настройки приложения", "App settings")) },
@@ -1322,11 +1664,31 @@ private fun SettingsDialog(
                     FilterChipLike("English", language == "en") { language = "en" }
                 }
                 Text(tr("Цвет акцента", "Accent color"), fontWeight = FontWeight.Bold)
+                var customAccentHex by remember { mutableStateOf(prefs.getLong("accent", 0xFF5288C1L).toString(16).takeLast(6).uppercase()) }
+                val accents = listOf(
+                    0xFF5288C1L to tr("Telegram Синий", "Telegram Blue"),
+                    0xFF8A7CFFL to tr("Фиолетовый", "Purple"),
+                    0xFF67D391L to tr("Зелёный", "Green"),
+                    0xFFFF6B6BL to tr("Красный", "Red")
+                )
                 accents.forEach { (argb, label) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(color = Color(argb), shape = RoundedCornerShape(20.dp), modifier = Modifier.size(22.dp)) {}
-                        TextButton(onClick = { Accent = Color(argb); prefs.edit().putLong("accent", argb).apply() }) { Text(label, color = if (Accent == Color(argb)) Accent else Muted) }
+                        Surface(color = Color(argb), shape = androidx.compose.foundation.shape.CircleShape, modifier = Modifier.size(28.dp)) {}
+                        TextButton(onClick = { Accent = Color(argb); prefs.edit().putLong("accent", argb).apply(); customAccentHex = argb.toString(16).takeLast(6).uppercase() }) { Text(label, color = if (Accent == Color(argb)) Accent else Muted) }
                     }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = customAccentHex, onValueChange = { customAccentHex = it.filter { ch -> ch.isLetterOrDigit() }.take(6).uppercase() },
+                        modifier = Modifier.weight(1f), singleLine = true, label = { Text("HEX · RRGGBB") },
+                    )
+                    Button(onClick = {
+                        val rgb = customAccentHex.toLongOrNull(16)
+                        if (customAccentHex.length == 6 && rgb != null && rgb in 0L..0xFFFFFFL) {
+                            val argb = 0xFF000000L or rgb
+                            Accent = Color(argb); prefs.edit().putLong("accent", argb).apply()
+                        }
+                    }, enabled = customAccentHex.length == 6) { Text("OK") }
                 }
                 Text(tr("Язык применяется после сохранения.", "Language changes apply after saving."), color = Muted, fontSize = 11.sp)
                 Divider(color = Color(0xFF344354))
@@ -1340,7 +1702,7 @@ private fun SettingsDialog(
                 Text(tr("GIF-провайдеры", "GIF providers"), fontWeight = FontWeight.Bold)
                 OutlinedTextField(
                     value = giphyKey,
-                    onValueChange = { giphyKey = it.trim() },
+                    onValueChange = { value -> giphyKey = value.trim(); gifPrefs.edit().putString("giphy_api_key", giphyKey).apply() },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text("GIPHY API key") },
@@ -1351,7 +1713,7 @@ private fun SettingsDialog(
                 }, modifier = Modifier.fillMaxWidth()) { Text(tr("Получить GIPHY API key", "Get a GIPHY API key")) }
                 OutlinedTextField(
                     value = klipyKey,
-                    onValueChange = { klipyKey = it.trim() },
+                    onValueChange = { value -> klipyKey = value.trim(); gifPrefs.edit().putString("klipy_app_key", klipyKey).apply() },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text("KLIPY app key") },
@@ -1373,9 +1735,23 @@ private fun SettingsDialog(
         confirmButton = {
             Button(onClick = {
                 AppLanguage = language
-                AppBackground = if (dark) Color(0xFF10151D) else Color(0xFFF3F5F8)
-                PanelBackground = if (dark) Color(0xFF1A2330) else Color.White
-                Muted = if (dark) Color(0xFF9BAABD) else Color(0xFF596579)
+                if (dark) {
+                    AppBackground = Color(0xFF0E1621)
+                    PanelBackground = Color(0xFF17212B)
+                    ChatBackground = Color(0xFF0E1621)
+                    Muted = Color(0xFF8A95A0)
+                    IncomingBubble = Color(0xFF182533)
+                    OutgoingBubble = Color(0xFF2B5278)
+                    Divider = Color(0xFF0F1A25)
+                } else {
+                    AppBackground = Color(0xFFFFFFFF)
+                    PanelBackground = Color(0xFFFFFFFF)
+                    ChatBackground = Color(0xFFF4F4F5)
+                    Muted = Color(0xFF707579)
+                    IncomingBubble = Color(0xFFFFFFFF)
+                    OutgoingBubble = Color(0xFFEFFFDE)
+                    Divider = Color(0xFFE7E8EA)
+                }
                 prefs.edit().putBoolean("dark", dark).putString("language", language).apply()
                 onSaveEncryptionDefault(encryptNewChats)
                 onGifKeysSaved(giphyKey, klipyKey)
@@ -1668,6 +2044,7 @@ private fun NewChatDialog(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ConversationScreen(
     api: GdApi,
@@ -1680,6 +2057,8 @@ private fun ConversationScreen(
     sending: Boolean,
     error: String?,
     info: String?,
+    onInfo: (String?) -> Unit,
+    onOpenProfile: (Long) -> Unit,
     showDiagnostics: Boolean,
     rawResponse: String,
     encryptionEnabled: Boolean,
@@ -1771,33 +2150,62 @@ private fun ConversationScreen(
                 .onSuccess { data -> senderNames = data.members.associate { it.accountId to it.username } }
         }
     }
-    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(AppBackground, AppBackground.copy(alpha = 0.97f), PanelBackground.copy(alpha = 0.38f)))).swipeActions(onSwipeRight = onBack)) {
+    Column(Modifier.fillMaxSize().background(ChatBackground).swipeActions(onSwipeRight = onBack)) {
+        // Telegram-style header with shadow
         Surface(
             modifier = Modifier.fillMaxWidth().swipeActions(onSwipeDown = onRefresh),
-            color = PanelBackground.copy(alpha = 0.86f),
-            tonalElevation = 4.dp,
-            shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp),
+            color = PanelBackground,
+            shadowElevation = 2.dp,
         ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            TextButton(onClick = onBack) { Text("‹", color = Accent, fontSize = 28.sp) }
-            ThreadAvatar(title = thread.title, seed = thread.id, size = 40.dp)
-            Column(Modifier.weight(1f)) {
-                Text(localizedThreadTitle(thread.title), fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            // Кнопка назад в стиле Telegram
+            IconButton(onClick = onBack) {
+                Text("←", color = Accent, fontSize = 24.sp, fontWeight = FontWeight.Normal)
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .clickable {
+                        if (thread.isDm && thread.accountId > 0L && thread.accountId != session.accountId) onOpenProfile(thread.accountId)
+                        else if (!thread.isDm) groupDialogOpen = true
+                    },
+            ) {
+                if (thread.isDm && thread.accountId > 0L) GdLocalAvatar(thread.accountId, thread.title, 42.dp)
+                else GdLocalAvatar(thread.id, thread.title, 42.dp, storageKey = "group_${thread.id}")
+            }
+
+            Column(
+                modifier = Modifier.weight(1f).clickable {
+                    if (thread.isDm && thread.accountId > 0L && thread.accountId != session.accountId) onOpenProfile(thread.accountId)
+                    else if (!thread.isDm) groupDialogOpen = true
+                },
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
                 Text(
-                    "${if (thread.isDm) tr("Личный чат", "Direct message") else tr("Групповой чат", "Group chat")} · #${thread.id}${if (encryptionEnabled) " · 🔒" else ""}",
+                    localizedThreadTitle(thread.title),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Text(
+                    if (thread.isDm) tr("был(а) недавно", "last seen recently")
+                    else tr("${messages.size} сообщений", "${messages.size} messages"),
                     color = Muted,
-                    fontSize = 10.sp,
+                    fontSize = 13.sp,
                     maxLines = 1,
                 )
             }
-            if (!thread.isDm) TextButton(onClick = { groupDialogOpen = true }) { Text(tr("Группа", "Group"), fontSize = 11.sp) }
-            TextButton(onClick = onRefresh, enabled = !refreshing) { Text(if (refreshing) "…" else "↻", color = Accent, fontSize = 18.sp) }
+
+            // Дополнительные действия, включая управление группой, собраны в одном меню.
             Box {
-                TextButton(onClick = { actionsMenuOpen = true }) { Text("⋮", color = Accent, fontSize = 22.sp) }
+                IconButton(onClick = { actionsMenuOpen = true }) {
+                    Text("⋮", color = MaterialTheme.colorScheme.onSurface, fontSize = 24.sp)
+                }
                 DropdownMenu(expanded = actionsMenuOpen, onDismissRequest = { actionsMenuOpen = false }) {
                     DropdownMenuItem(
                         text = { Text(if (encryptionEnabled) tr("🔓 Выключить шифрование", "🔓 Disable encryption") else tr("🔒 Включить шифрование", "🔒 Enable encryption")) },
@@ -1825,7 +2233,7 @@ private fun ConversationScreen(
                         onClick = { actionsMenuOpen = false; actionDialog = "clear" },
                     )
                     DropdownMenuItem(
-                        text = { Text(if (thread.isDm) tr("Удалить переписку", "Leave chat") else tr("Выйти из группы", "Leave group"), color = Color(0xFFFF9B9B)) },
+                        text = { Text(if (thread.isDm) tr("Удалить переписку", "Leave chat") else tr("Выйти из группы", "Leave group"), color = Color(0xFFFF6B6B)) },
                         onClick = { actionsMenuOpen = false; actionDialog = "delete" },
                     )
                 }
@@ -1905,30 +2313,53 @@ private fun ConversationScreen(
                             }
                         }
                     } else {
+                        // Telegram-style message bubbles
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                             horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
                         ) {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(0.84f).widthIn(max = 440.dp).animateContentSize().combinedClickable(
-                                    onClick = {},
-                                    onLongClick = { messageActionTarget = message },
-                                ),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isMine) Color(0xFF174354) else PanelBackground,
-                                ),
+                            Surface(
+                                modifier = Modifier
+                                    .widthIn(max = 440.dp)
+                                    .animateContentSize()
+                                    .combinedClickable(
+                                        onClick = {},
+                                        onLongClick = { messageActionTarget = message },
+                                    ),
+                                color = if (isMine) OutgoingBubble else IncomingBubble,
                                 shape = RoundedCornerShape(
-                                    topStart = 19.dp,
-                                    topEnd = 19.dp,
-                                    bottomEnd = if (isMine) 6.dp else 19.dp,
-                                    bottomStart = if (isMine) 19.dp else 6.dp,
+                                    topStart = 18.dp,
+                                    topEnd = 18.dp,
+                                    bottomEnd = if (isMine) 4.dp else 18.dp,
+                                    bottomStart = if (isMine) 18.dp else 4.dp,
                                 ),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                shadowElevation = 0.dp,
+                                tonalElevation = 0.dp,
                             ) {
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp)) {
-                                    Text(senderLabel, color = if (isMine) Accent else Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                    Spacer(Modifier.height(4.dp))
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    if (!thread.isDm && !isMine) {
+                                        Text(
+                                            senderLabel,
+                                            color = Accent,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                    }
                                     GdMessageContent(MessageEncryption.decryptOrOriginal(message.text), giphyApiKey, klipyAppKey)
+
+                                    // Время отправки (как в Telegram)
+                                    message.timestamp?.let { ts ->
+                                        Text(
+                                            text = java.time.Instant.ofEpochSecond(ts)
+                                                .atZone(java.time.ZoneId.systemDefault())
+                                                .toLocalTime()
+                                                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")),
+                                            color = Muted.copy(alpha = 0.6f),
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.align(Alignment.End).padding(top = 2.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1949,36 +2380,62 @@ private fun ConversationScreen(
             }
         }
 
+        // Telegram-style input panel
         Surface(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = PanelBackground.copy(alpha = 0.96f),
-            tonalElevation = 4.dp,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = PanelBackground,
+            shadowElevation = 2.dp,
         ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            TextButton(onClick = { emotePickerOpen = true }) {
-                GdEmoteIcon(GdEmotesByName.getValue("easy"), iconSize = 28.dp)
+            IconButton(onClick = { emotePickerOpen = true }) {
+                GdEmoteIcon(GdEmotesByName.getValue("easy"), iconSize = 26.dp)
             }
-            TextButton(onClick = { gifPickerOpen = true }) { Text("GIF", color = Accent, fontWeight = FontWeight.Bold) }
+
             OutlinedTextField(
                 value = draft,
                 onValueChange = onDraftChange,
                 modifier = Modifier.weight(1f),
-                placeholder = { Text(tr("Сообщение…", "Message…")) },
-                maxLines = 4,
+                placeholder = { Text(tr("Сообщение", "Message"), color = Muted) },
+                maxLines = 5,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
+                colors = androidx.compose.material3.TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                )
             )
-            Button(
-                onClick = onSend,
-                enabled = draft.isNotBlank() && !sending && emoteCount <= GD_MAX_MESSAGE_EMOTES &&
-                    (!encryptionEnabled || MessageEncryption.estimatedEncryptedLength(draft.trim()) <= 500),
-            ) {
-                Text(if (sending) "…" else tr("Отпр.", "Send"))
+
+            if (draft.isBlank()) {
+                IconButton(onClick = { gifPickerOpen = true }) {
+                    Text("🎬", fontSize = 24.sp)
+                }
+            } else {
+                IconButton(
+                    onClick = onSend,
+                    enabled = !sending && emoteCount <= GD_MAX_MESSAGE_EMOTES &&
+                        (!encryptionEnabled || MessageEncryption.estimatedEncryptedLength(draft.trim()) <= 500),
+                ) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = if (draft.isNotBlank() && !sending) Accent else Muted.copy(alpha = 0.3f),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                if (sending) "⏳" else "➤",
+                                color = Color.White,
+                                fontSize = 18.sp
+                            )
+                        }
+                    }
+                }
             }
         }
         }
@@ -2021,60 +2478,126 @@ private fun ConversationScreen(
             onUpdated = onGroupUpdated,
         )
     }
+    // Telegram-style Bottom Sheet для действий с сообщением
     if (messageActionTarget != null) {
         val target = messageActionTarget!!
         val mine = target.senderId == session.accountId
         val canDeleteTarget = !target.deleted && (mine || (!thread.isDm && canDeleteGroupMessages))
         val senderName = senderNames[target.senderId].orEmpty()
-        AlertDialog(
-            onDismissRequest = { messageActionTarget = null },
-            title = { Text(tr("Действия с сообщением", "Message actions")) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(onClick = {
-                        clipboard.setText(AnnotatedString(MessageEncryption.decryptOrOriginal(target.text)))
-                        messageActionTarget = null
-                    }, modifier = Modifier.fillMaxWidth()) { Text(tr("Копировать", "Copy"), modifier = Modifier.fillMaxWidth()) }
-                    TextButton(onClick = {
-                        messageActionTarget = null
-                        forwardTarget = target
-                        forwardLoading = true
-                        forwardError = null
-                        actionScope.launch {
-                            try { forwardThreads = api.getThreads(session).threads.filter { it.id != thread.id && !it.isRemoved } }
-                            catch (e: Exception) { forwardError = e.message ?: tr("Не удалось загрузить чаты", "Could not load chats") }
-                            finally { forwardLoading = false }
-                        }
-                    }, modifier = Modifier.fillMaxWidth()) { Text(tr("Переслать", "Forward"), modifier = Modifier.fillMaxWidth()) }
-                    if (!thread.isDm && !mine && senderName.isNotBlank()) {
-                        TextButton(onClick = {
-                            messageActionTarget = null
-                            dmPromptBusy = true
-                            dmPromptError = null
-                            actionScope.launch {
-                                try {
-                                    val user = api.searchUser(session, senderName)
-                                    if (user == null) dmPromptError = tr("Не удалось найти автора сообщения.", "Could not find the message author.")
-                                    else if (user.friendState == 1) dmQuery = user.username
-                                    else dmFriendPrompt = user
-                                } catch (e: Exception) { dmPromptError = e.message ?: tr("Не удалось проверить игрока.", "Could not check player.") }
-                                finally { dmPromptBusy = false }
-                            }
-                        }, modifier = Modifier.fillMaxWidth()) { Text(tr("Написать лично", "Message privately"), modifier = Modifier.fillMaxWidth()) }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.4f))
+                .clickable(enabled = true) { messageActionTarget = null }
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter),
+                shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+                color = PanelBackground,
+                tonalElevation = 8.dp,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                ) {
+                    // Сообщение превью (опционально)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (mine) OutgoingBubble.copy(alpha = 0.3f) else IncomingBubble.copy(alpha = 0.5f),
+                    ) {
+                        Text(
+                            text = MessageEncryption.decryptOrOriginal(target.text).take(60) + if (target.text.length > 60) "..." else "",
+                            modifier = Modifier.padding(12.dp),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                            fontSize = 13.sp,
+                            maxLines = 2,
+                        )
                     }
-                    if (!mine && !target.deleted) TextButton(onClick = {
-                        messageActionTarget = null
-                        reportTarget = target
-                        reportTargetName = senderName.ifBlank { thread.title }
-                    }, modifier = Modifier.fillMaxWidth()) { Text(tr("Пожаловаться", "Report"), modifier = Modifier.fillMaxWidth()) }
-                    if (canDeleteTarget) TextButton(onClick = {
-                        messageActionTarget = null
-                        deleteTarget = target
-                    }, modifier = Modifier.fillMaxWidth()) { Text(tr("Удалить", "Delete"), color = Color(0xFFFF9B9B), modifier = Modifier.fillMaxWidth()) }
+
+                    Divider(color = Divider, modifier = Modifier.padding(vertical = 4.dp))
+
+                    // Действия в стиле Telegram
+                    MessageActionItem(
+                        icon = "📋",
+                        text = tr("Копировать", "Copy"),
+                        onClick = {
+                            clipboard.setText(AnnotatedString(MessageEncryption.decryptOrOriginal(target.text)))
+                            messageActionTarget = null
+                        }
+                    )
+
+                    MessageActionItem(
+                        icon = "➤",
+                        text = tr("Переслать", "Forward"),
+                        onClick = {
+                            messageActionTarget = null
+                            forwardTarget = target
+                            forwardLoading = true
+                            forwardError = null
+                            actionScope.launch {
+                                try { forwardThreads = api.getThreads(session).threads.filter { it.id != thread.id && !it.isRemoved } }
+                                catch (e: Exception) { forwardError = e.message ?: tr("Не удалось загрузить чаты", "Could not load chats") }
+                                finally { forwardLoading = false }
+                            }
+                        }
+                    )
+
+                    if (!thread.isDm && !mine && senderName.isNotBlank()) {
+                        MessageActionItem(
+                            icon = "💬",
+                            text = tr("Написать лично", "Message privately"),
+                            onClick = {
+                                messageActionTarget = null
+                                dmPromptBusy = true
+                                dmPromptError = null
+                                actionScope.launch {
+                                    try {
+                                        val user = api.searchUser(session, senderName)
+                                        if (user == null) dmPromptError = tr("Не удалось найти автора сообщения.", "Could not find the message author.")
+                                        else if (user.friendState == 1) dmQuery = user.username
+                                        else dmFriendPrompt = user
+                                    } catch (e: Exception) { dmPromptError = e.message ?: tr("Не удалось проверить игрока.", "Could not check player.") }
+                                    finally { dmPromptBusy = false }
+                                }
+                            }
+                        )
+                    }
+
+                    if (!mine && !target.deleted) {
+                        MessageActionItem(
+                            icon = "⚠️",
+                            text = tr("Пожаловаться", "Report"),
+                            onClick = {
+                                messageActionTarget = null
+                                reportTarget = target
+                                reportTargetName = senderName.ifBlank { thread.title }
+                            }
+                        )
+                    }
+
+                    if (canDeleteTarget) {
+                        MessageActionItem(
+                            icon = "🗑️",
+                            text = tr("Удалить", "Delete"),
+                            textColor = Color(0xFFFF6B6B),
+                            onClick = {
+                                messageActionTarget = null
+                                deleteTarget = target
+                            }
+                        )
+                    }
+
+                    Spacer(Modifier.height(4.dp))
                 }
-            },
-            confirmButton = { TextButton(onClick = { messageActionTarget = null }) { Text(tr("Закрыть", "Close")) } },
-        )
+            }
+        }
     }
     if (forwardTarget != null) {
         val target = forwardTarget!!
@@ -2094,7 +2617,7 @@ private fun ConversationScreen(
                                     try {
                                         api.sendMessage(session, destination.id, body)
                                         forwardTarget = null
-                                        info = tr("Сообщение переслано в ${destination.title}", "Message forwarded to ${destination.title}")
+                                        onInfo(tr("Сообщение переслано в ${destination.title}", "Message forwarded to ${destination.title}"))
                                     } catch (e: Exception) { forwardError = e.message ?: tr("Не удалось переслать сообщение.", "Could not forward message.") }
                                 }
                             }, modifier = Modifier.fillMaxWidth()) { Text(destination.title, modifier = Modifier.fillMaxWidth()) }
@@ -2115,7 +2638,7 @@ private fun ConversationScreen(
             confirmButton = { TextButton(onClick = {
                 dmFriendPrompt = null
                 actionScope.launch {
-                    try { api.sendFriendRequest(session, user.accountId); info = tr("Запрос дружбы отправлен ${user.username}", "Friend request sent to ${user.username}") }
+                    try { api.sendFriendRequest(session, user.accountId); onInfo(tr("Запрос дружбы отправлен ${user.username}", "Friend request sent to ${user.username}")) }
                     catch (e: Exception) { dmPromptError = e.message ?: tr("Не удалось отправить запрос.", "Could not send request.") }
                 }
             }) { Text(tr("Да", "Yes")) } },
@@ -2218,6 +2741,7 @@ private fun GroupManagementDialog(
     onUpdated: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val groupAvatarContext = LocalContext.current
     val ownerId = thread.rawFields.getOrNull(9)?.toLongOrNull() ?: 0L
     val isOwner = ownerId == session.accountId
     val currentIcon = thread.rawFields.getOrNull(22).orEmpty().trim()
@@ -2236,6 +2760,19 @@ private fun GroupManagementDialog(
     var friendQuery by remember { mutableStateOf("") }
     var selectedFriends by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var iconPickerOpen by remember { mutableStateOf(false) }
+    var groupAvatarEmotesOpen by remember { mutableStateOf(false) }
+    var groupAvatarCropOpen by remember { mutableStateOf(false) }
+    var groupAvatarUri by remember(thread.id) { mutableStateOf(groupAvatarContext.getSharedPreferences("gd_social_local", android.content.Context.MODE_PRIVATE).getString("avatar_group_${thread.id}", null)) }
+    var groupAvatarEmoteId by remember(thread.id) { mutableStateOf(groupAvatarContext.getSharedPreferences("gd_social_local", android.content.Context.MODE_PRIVATE).getInt("avatar_emote_group_${thread.id}", 0)) }
+    var groupAvatarZoom by remember { mutableStateOf(1f) }
+    var groupAvatarX by remember { mutableStateOf(0f) }
+    var groupAvatarY by remember { mutableStateOf(0f) }
+    val groupAvatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { groupAvatarContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            groupAvatarUri = uri.toString(); groupAvatarZoom = 1f; groupAvatarX = 0f; groupAvatarY = 0f; groupAvatarCropOpen = true
+        }
+    }
     var pendingMemberAction by remember { mutableStateOf<Pair<GdThreadMember, Boolean>?>(null) }
 
     suspend fun reloadLists() {
@@ -2289,7 +2826,7 @@ private fun GroupManagementDialog(
     }
 
     Dialog(
-        onDismissRequest = { if (!busy && !iconPickerOpen) onDismiss() },
+        onDismissRequest = { if (!busy && !iconPickerOpen && !groupAvatarCropOpen && !groupAvatarEmotesOpen) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
@@ -2316,6 +2853,15 @@ private fun GroupManagementDialog(
                         modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
+                        Row(Modifier.fillMaxWidth().background(Color(0xFF202C3A), RoundedCornerShape(12.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            GdLocalAvatar(thread.id, thread.title, 52.dp, storageKey = "group_${thread.id}")
+                            Column(Modifier.weight(1f)) {
+                                Text(tr("Аватар группы", "Group avatar"), fontWeight = FontWeight.SemiBold)
+                                Text(tr("Локальный значок для списка чатов и заголовка.", "Local image shown in the chat list and header."), color = Muted, fontSize = 10.sp)
+                            }
+                            OutlinedButton(onClick = { groupAvatarPicker.launch(arrayOf("image/*")) }, enabled = !busy, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) { Text("Фото", fontSize = 10.sp) }
+                            OutlinedButton(onClick = { groupAvatarEmotesOpen = true }, enabled = !busy, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) { Text("Emoji", fontSize = 10.sp) }
+                        }
                         Text(tr("Участники", "Members"), color = Accent, fontWeight = FontWeight.Bold)
                         if (activeMembers.isEmpty()) {
                             Text(tr("Список участников пуст или недоступен.", "The member list is empty or unavailable."), color = Muted, fontSize = 12.sp)
@@ -2325,6 +2871,8 @@ private fun GroupManagementDialog(
                                 modifier = Modifier.fillMaxWidth().background(Color(0xFF202C3A), RoundedCornerShape(10.dp)).padding(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                GdLocalAvatar(member.accountId, member.username, 34.dp)
+                                Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(member.username, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                     Text(
@@ -2389,6 +2937,8 @@ private fun GroupManagementDialog(
                                             },
                                             enabled = !busy && (checked || selectedFriends.size < slotsLeft),
                                         )
+                                        GdLocalAvatar(friend.accountId, friend.username, 30.dp)
+                                        Spacer(Modifier.width(7.dp))
                                         Column {
                                             Text(friend.username, fontSize = 12.sp)
                                             Text(tr("ID аккаунта ${friend.accountId}", "Account ID ${friend.accountId}"), color = Muted, fontSize = 9.sp)
@@ -2494,6 +3044,49 @@ private fun GroupManagementDialog(
         )
     }
 
+    if (groupAvatarCropOpen) AlertDialog(
+        onDismissRequest = { groupAvatarCropOpen = false },
+        title = { Text(tr("Обрезка аватарки группы", "Crop group avatar")) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Box(Modifier.size(150.dp).clip(androidx.compose.foundation.shape.CircleShape)) {
+                    coil.compose.AsyncImage(
+                        model = groupAvatarUri, contentDescription = "Group avatar crop preview",
+                        modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = groupAvatarZoom, scaleY = groupAvatarZoom, translationX = groupAvatarX, translationY = groupAvatarY),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+                Text(tr("Масштаб", "Zoom"), color = Muted, fontSize = 10.sp)
+                androidx.compose.material3.Slider(groupAvatarZoom, { groupAvatarZoom = it }, valueRange = 1f..3f)
+                Text(tr("Сдвиг по X", "Offset X"), color = Muted, fontSize = 10.sp)
+                androidx.compose.material3.Slider(groupAvatarX, { groupAvatarX = it }, valueRange = -80f..80f)
+                Text(tr("Сдвиг по Y", "Offset Y"), color = Muted, fontSize = 10.sp)
+                androidx.compose.material3.Slider(groupAvatarY, { groupAvatarY = it }, valueRange = -80f..80f)
+            }
+        },
+        confirmButton = { TextButton(onClick = {
+            groupAvatarContext.getSharedPreferences("gd_social_local", android.content.Context.MODE_PRIVATE).edit()
+                .putString("avatar_group_${thread.id}", groupAvatarUri)
+                .putFloat("avatar_zoom_group_${thread.id}", groupAvatarZoom)
+                .putFloat("avatar_x_group_${thread.id}", groupAvatarX)
+                .putFloat("avatar_y_group_${thread.id}", groupAvatarY)
+                .putInt("avatar_emote_group_${thread.id}", 0).apply()
+            groupAvatarEmoteId = 0
+            groupAvatarCropOpen = false
+        }) { Text(tr("Сохранить", "Save")) } },
+        dismissButton = { TextButton(onClick = { groupAvatarCropOpen = false }) { Text(tr("Отмена", "Cancel")) } },
+    )
+    if (groupAvatarEmotesOpen) GdEmotePickerDialog(
+        currentCount = 0,
+        title = tr("Эмодзи аватарки группы", "Group avatar emote"),
+        onPick = { emote ->
+            groupAvatarContext.getSharedPreferences("gd_social_local", android.content.Context.MODE_PRIVATE).edit()
+                .putString("avatar_group_${thread.id}", "")
+                .putInt("avatar_emote_group_${thread.id}", emote.spriteId).apply()
+            groupAvatarUri = null; groupAvatarEmoteId = emote.spriteId; groupAvatarEmotesOpen = false
+        },
+        onDismiss = { groupAvatarEmotesOpen = false },
+    )
     if (iconPickerOpen) {
         GdEmotePickerDialog(
             currentCount = 0,
@@ -2522,3 +3115,1174 @@ private fun StatusLine(error: String?, info: String?) {
 private fun ErrorText(message: String) {
     Text(localizeUiMessage(message), color = Color(0xFFFF8C8C), fontSize = 12.sp)
 }
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun GdBrowserHub(
+    api: GdApi,
+    session: AccountSession,
+    onDismiss: () -> Unit,
+    startPage: String = "browser",
+    initialAccountId: Long = session.accountId,
+) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("gd_social_local", android.content.Context.MODE_PRIVATE) }
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    var page by remember { mutableStateOf(startPage) }
+    var levelReturnPage by remember { mutableStateOf("browser") }
+    var browserReturnPage by remember { mutableStateOf<String?>(null) }
+    var listMakerReturnPage by remember { mutableStateOf("browser") }
+    var selectedPlayer by remember { mutableStateOf<com.gdmessenger.alpha.data.GdBrowserPlayer?>(null) }
+    var searchType by remember { mutableStateOf("levels") }
+    var query by remember { mutableStateOf("") }
+    var sort by remember { mutableStateOf(4) }
+    var pageNumber by remember { mutableStateOf(0) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var levels by remember { mutableStateOf<List<com.gdmessenger.alpha.data.GdBrowserLevel>>(emptyList()) }
+    var players by remember { mutableStateOf<List<com.gdmessenger.alpha.data.GdBrowserPlayer>>(emptyList()) }
+    var profile by remember { mutableStateOf<com.gdmessenger.alpha.data.GdBrowserPlayer?>(null) }
+    var profileComments by remember { mutableStateOf<List<com.gdmessenger.alpha.data.GdAccountComment>>(emptyList()) }
+    var profilePage by remember { mutableStateOf(0) }
+    var profileLevelComments by remember { mutableStateOf<List<GdPlayerLevelComment>>(emptyList()) }
+    var profileLevelCommentPage by remember { mutableStateOf(0) }
+    var profileLevelCommentsMostLiked by remember { mutableStateOf(false) }
+    var showProfileLevelComments by remember { mutableStateOf(false) }
+    var profileLevelCommentsLoaded by remember { mutableStateOf(false) }
+    var profileLists by remember { mutableStateOf<List<com.gdmessenger.alpha.data.GdLevelList>>(emptyList()) }
+    var profileListsPage by remember { mutableStateOf(0) }
+    var showProfileLists by remember { mutableStateOf(false) }
+    var profileListsLoaded by remember { mutableStateOf(false) }
+    var canLoadMoreProfileLists by remember { mutableStateOf(false) }
+    var searchLists by remember { mutableStateOf<List<com.gdmessenger.alpha.data.GdLevelList>>(emptyList()) }
+    var searchListsPage by remember { mutableStateOf(0) }
+    var searchListsLoaded by remember { mutableStateOf(false) }
+    var canLoadMoreSearchLists by remember { mutableStateOf(false) }
+    var listSearchSort by remember { mutableStateOf(2) }
+    var listReturnPage by remember { mutableStateOf("browser") }
+    var selectedLevel by remember { mutableStateOf<com.gdmessenger.alpha.data.GdBrowserLevel?>(null) }
+    var levelDetail by remember { mutableStateOf<com.gdmessenger.alpha.data.GdLevelDetail?>(null) }
+    var levelVote by remember(selectedLevel?.id, session.accountId) {
+        mutableStateOf(selectedLevel?.let { prefs.getInt("level_vote_${session.accountId}_${it.id}", 0) } ?: 0)
+    }
+    var displayedRatingScore by remember(selectedLevel?.id) { mutableStateOf<Int?>(null) }
+    var commentVotes by remember(session.accountId) {
+        val prefix = "comment_vote_${session.accountId}_"
+        mutableStateOf(prefs.all.entries.mapNotNull { entry ->
+            if (!entry.key.startsWith(prefix)) null
+            else entry.key.removePrefix(prefix).toLongOrNull()?.let { id -> id to ((entry.value as? Int) ?: 0) }
+        }.toMap())
+    }
+    var comments by remember { mutableStateOf<List<com.gdmessenger.alpha.data.GdLevelComment>>(emptyList()) }
+    var commentPage by remember { mutableStateOf(0) }
+    var commentsByLikes by remember { mutableStateOf(false) }
+    var commentDraft by remember { mutableStateOf("") }
+    var commentEmotePickerOpen by remember { mutableStateOf(false) }
+    var postEmotePickerOpen by remember { mutableStateOf(false) }
+    var postDraft by remember { mutableStateOf("") }
+    var followingIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var followersLoaded by remember { mutableStateOf(false) }
+    var leaderboard by remember { mutableStateOf<List<com.gdmessenger.alpha.data.GdLevelScore>>(emptyList()) }
+    var showLeaderboard by remember { mutableStateOf(false) }
+    var diffCode by remember { mutableStateOf<Int?>(null) }
+    var demonTier by remember { mutableStateOf<Int?>(null) }
+    var lengthCode by remember { mutableStateOf<Int?>(null) }
+    var draftName by remember { mutableStateOf("") }
+    var draftDescription by remember { mutableStateOf("") }
+    var draftIds by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var ownedLists by remember { mutableStateOf<List<com.gdmessenger.alpha.data.GdLevelList>>(emptyList()) }
+    var ownedListsPage by remember { mutableStateOf(0) }
+    var canLoadMoreLists by remember { mutableStateOf(false) }
+    var selectedList by remember { mutableStateOf<com.gdmessenger.alpha.data.GdLevelList?>(null) }
+    var listLevels by remember { mutableStateOf<List<com.gdmessenger.alpha.data.GdBrowserLevel>>(emptyList()) }
+    var avatarUri by remember { mutableStateOf<String?>(null) }
+    var avatarTargetId by remember { mutableStateOf(session.accountId) }
+    var avatarCropOpen by remember { mutableStateOf(false) }
+    var avatarEmotesOpen by remember { mutableStateOf(false) }
+    var cropZoom by remember { mutableStateOf(1f) }
+    var cropX by remember { mutableStateOf(0f) }
+    var cropY by remember { mutableStateOf(0f) }
+    var selectedAvatarEmote by remember { mutableStateOf(0) }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            avatarUri = uri.toString()
+            cropZoom = 1f; cropX = 0f; cropY = 0f
+            avatarCropOpen = true
+        }
+    }
+    val gdlvlExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val detail = levelDetail
+        if (uri != null && detail != null) {
+            runCatching {
+                val xml = buildString {
+                    append("<d>")
+                    fun str(key: String, value: String) { append("<k>").append(key).append("</k><s>").append(value.xmlEscaped()).append("</s>") }
+                    fun int(key: String, value: Int) { append("<k>").append(key).append("</k><i>").append(value).append("</i>") }
+                    int("k1", detail.level.id.toInt()); str("k2", detail.level.name)
+                    str("k3", android.util.Base64.encodeToString(detail.level.description.toByteArray(), android.util.Base64.NO_WRAP))
+                    str("k4", detail.levelString); str("k5", detail.level.creator); int("k6", detail.level.creatorId.toInt())
+                    int("k7", detail.level.difficultyCode); int("k11", detail.level.downloads.toInt())
+                    int("k22", detail.level.likes.toInt()); int("k23", detail.level.length)
+                    int("k25", if (detail.level.difficulty.contains("Demon")) 1 else 0); int("k26", detail.level.stars)
+                    int("k27", if (detail.level.featured) 1 else 0); int("k41", detail.copyPasswordValue ?: 0)
+                    int("k48", detail.objects); int("k60", detail.level.creatorAccountId.toInt())
+                    int("k69", if (detail.level.highDetail) 1 else 0); int("k72", if (detail.level.hasLowDetailMode) 1 else 0)
+                    int("k73", if (detail.level.lowDetailModeEnabled) 1 else 0); int("k75", detail.level.epic)
+                    int("k76", detail.level.demonType)
+                    append("</d>")
+                }
+                val zipped = java.io.ByteArrayOutputStream().use { output ->
+                    java.util.zip.GZIPOutputStream(output).use { it.write(xml.toByteArray(Charsets.UTF_8)) }
+                    output.toByteArray()
+                }
+                val encoded = android.util.Base64.encodeToString(zipped, android.util.Base64.NO_WRAP)
+                context.contentResolver.openOutputStream(uri)?.use { it.write(encoded.toByteArray(Charsets.US_ASCII)) }
+                notice = "Файл .gdlvl сохранён."
+            }.onFailure { error = "Не удалось сохранить .gdlvl: ${it.message}" }
+        }
+    }
+
+    fun loadLevels(nextPage: Int = 0, sortOverride: Int = sort) {
+        scope.launch {
+            loading = true; error = null
+            try {
+                val liveFollowedIds = if (sortOverride == 12) {
+                    api.getFollowingIds(session).also { followingIds = it.toSet(); followersLoaded = true }
+                } else followingIds.toList()
+                val got = api.browseLevels(
+                    session = session, query = query, sort = sortOverride, page = nextPage,
+                    difficulty = diffCode, length = lengthCode, demonFilter = demonTier,
+                    followedIds = liveFollowedIds,
+                )
+                levels = if (nextPage == 0) got else (levels + got).distinctBy { it.id }
+                pageNumber = nextPage
+            } catch (e: Exception) { error = e.message ?: "Не удалось загрузить уровни." }
+            finally { loading = false }
+        }
+    }
+    fun loadListSearch(nextPage: Int = 0, sortOverride: Int = listSearchSort) {
+        scope.launch {
+            loading = true; error = null
+            if (nextPage == 0) {
+                searchLists = emptyList()
+                searchListsLoaded = false
+                canLoadMoreSearchLists = false
+            }
+            try {
+                val received = api.searchLevelLists(session, query, sortOverride, nextPage)
+                searchLists = if (nextPage == 0) received else (searchLists + received).distinctBy { it.id }
+                searchListsPage = nextPage
+                searchListsLoaded = true
+                canLoadMoreSearchLists = received.size >= 10
+            } catch (e: Exception) { error = e.message ?: "Не удалось найти списки Geometry Dash." }
+            finally { loading = false }
+        }
+    }
+    fun loadLists(nextPage: Int = 0) {
+        scope.launch {
+            loading = true; error = null
+            try {
+                val received = api.getUserLevelLists(session, session.accountId, nextPage)
+                ownedLists = if (nextPage == 0) received else (ownedLists + received).distinctBy { it.id }
+                ownedListsPage = nextPage
+                // GD list search uses pages of ten items. An incomplete page means there is no next page.
+                canLoadMoreLists = received.size >= 10
+            } catch (e: Exception) { error = e.message ?: "Не удалось загрузить списки Geometry Dash." }
+            finally { loading = false }
+        }
+    }
+    fun openList(list: com.gdmessenger.alpha.data.GdLevelList) {
+        listReturnPage = page
+        scope.launch {
+            selectedList = list; page = "listDetail"; loading = true; error = null
+            try {
+                listLevels = if (list.levelIds.isEmpty()) emptyList()
+                else api.browseLevels(session, query = list.levelIds.joinToString(","), sort = 10)
+            } catch (e: Exception) { error = e.message ?: "Не удалось загрузить уровни списка." }
+            finally { loading = false }
+        }
+    }
+    fun loadFollowing() {
+        scope.launch {
+            runCatching { api.getFollowingIds(session) }
+                .onSuccess { followingIds = it.toSet(); followersLoaded = true }
+                .onFailure { error = it.message ?: "Не удалось получить подписки." }
+        }
+    }
+    fun openProfile(accountId: Long) {
+        scope.launch {
+            loading = true; error = null; notice = null; page = "profile"
+            profile = null
+            profileComments = emptyList()
+            profileLevelComments = emptyList()
+            profileLists = emptyList()
+            profilePage = 0
+            profileLevelCommentPage = 0
+            profileListsPage = 0
+            showProfileLevelComments = false
+            showProfileLists = false
+            profileLevelCommentsLoaded = false
+            profileListsLoaded = false
+            canLoadMoreProfileLists = false
+            try {
+                val loadedProfile = api.getBrowserProfile(session, accountId)
+                profile = loadedProfile
+                profileComments = runCatching { api.getAccountComments(session, accountId, 0) }
+                    .getOrElse { notice = "Посты профиля недоступны: ${it.message ?: "ошибка сервера"}"; emptyList() }
+                profilePage = 0
+                profileLevelCommentsMostLiked = false
+                profileLevelComments = emptyList()
+                profileLevelCommentPage = 0
+                profileLists = emptyList()
+                profileListsPage = 0
+                showProfileLevelComments = false
+                showProfileLists = false
+                profileLevelCommentsLoaded = false
+                profileListsLoaded = false
+                canLoadMoreProfileLists = false
+                avatarTargetId = accountId
+                avatarUri = prefs.getString("avatar_$accountId", null)
+                selectedAvatarEmote = prefs.getInt("avatar_emote_$accountId", 0)
+                if (!followersLoaded) loadFollowing()
+            } catch (e: Exception) { error = e.message ?: "Не удалось загрузить профиль." }
+            finally { loading = false }
+        }
+    }
+    fun loadMoreProfileLists(nextPage: Int = profileListsPage + 1) {
+        val accountId = profile?.accountId ?: return
+        scope.launch {
+            loading = true; error = null
+            try {
+                val more = api.getUserLevelLists(session, accountId, nextPage)
+                profileLists = if (nextPage == 0) more else (profileLists + more).distinctBy { it.id }
+                profileListsPage = nextPage
+                profileListsLoaded = true
+                canLoadMoreProfileLists = more.size >= 10
+            } catch (e: Exception) { error = e.message ?: "Не удалось загрузить списки игрока." }
+            finally { loading = false }
+        }
+    }
+
+    fun loadMoreProfileLevelComments(nextPage: Int = profileLevelCommentPage + 1) {
+        val userId = profile?.userId ?: return
+        scope.launch {
+            loading = true
+            try {
+                val more = api.getPlayerLevelComments(session, userId, nextPage, profileLevelCommentsMostLiked)
+                profileLevelComments = if (nextPage == 0) more else (profileLevelComments + more).distinctBy { it.id }
+                profileLevelCommentPage = nextPage
+                profileLevelCommentsLoaded = true
+            } catch (e: Exception) { error = e.message ?: "Не удалось загрузить историю комментариев." }
+            finally { loading = false }
+        }
+    }
+
+    suspend fun displayLevel(level: com.gdmessenger.alpha.data.GdBrowserLevel) {
+        levelReturnPage = page
+        selectedLevel = level; levelDetail = null; comments = emptyList(); commentPage = 0
+        showLeaderboard = false; page = "level"
+        val loadedDetail = api.getLevelDetail(session, level)
+        levelDetail = loadedDetail
+        levelVote = prefs.getInt("level_vote_${session.accountId}_${level.id}", 0)
+        val serverScore = (loadedDetail.level.likes - loadedDetail.level.dislikes).toInt()
+        val savedBase = prefs.getInt("level_rating_base_${session.accountId}_${level.id}", Int.MIN_VALUE)
+        val savedScore = prefs.getInt("level_rating_score_${session.accountId}_${level.id}", Int.MIN_VALUE)
+        displayedRatingScore = if (levelVote != 0 && savedBase == serverScore && savedScore != Int.MIN_VALUE) savedScore else serverScore
+        comments = api.getLevelComments(session, level.id, 0, commentsByLikes)
+    }
+
+    fun openLevel(level: com.gdmessenger.alpha.data.GdBrowserLevel) {
+        scope.launch {
+            loading = true; error = null
+            try { displayLevel(level) }
+            catch (e: Exception) { error = e.message ?: "Не удалось загрузить уровень." }
+            finally { loading = false }
+        }
+    }
+
+    fun openCommentedLevel(levelId: Long) {
+        scope.launch {
+            loading = true; error = null
+            try {
+                val level = api.browseLevels(session, query = levelId.toString(), sort = 4).firstOrNull()
+                if (level != null) displayLevel(level) else error = "Уровень $levelId не найден или недоступен."
+            } catch (e: Exception) { error = e.message ?: "Не удалось открыть уровень." }
+            finally { loading = false }
+        }
+    }
+    fun loadPlayerLevels(player: com.gdmessenger.alpha.data.GdBrowserPlayer, nextPage: Int = 0) {
+        scope.launch {
+            selectedPlayer = player
+            loading = true; error = null; page = "playerLevels"
+            try {
+                val got = api.browseLevels(session, sort = 5, page = nextPage, userId = player.userId)
+                levels = if (nextPage == 0) got else (levels + got).distinctBy { it.id }
+                pageNumber = nextPage
+            } catch (e: Exception) { error = e.message ?: "Не удалось получить уровни игрока." }
+            finally { loading = false }
+        }
+    }
+
+    fun navigateBack() {
+        when (page) {
+            "level" -> page = levelReturnPage
+            "filters" -> page = "browser"
+            "listMaker" -> page = listMakerReturnPage
+            "lists" -> page = "browser"
+            "listDetail" -> page = listReturnPage
+            "playerLevels" -> page = "profile"
+            "profile" -> {
+                page = if (startPage == "profile") "browser" else "browser"
+                profile = null
+                if (startPage == "profile") onDismiss()
+            }
+            "postEditor" -> page = "profile"
+            "browser" -> {
+                val returnPage = browserReturnPage
+                if (returnPage != null) {
+                    page = returnPage
+                    browserReturnPage = null
+                } else onDismiss()
+            }
+            else -> onDismiss()
+        }
+    }
+
+    // This nested handler takes priority over the inbox handler while the browser dialog is open.
+    BackHandler(enabled = !(commentEmotePickerOpen || postEmotePickerOpen || avatarCropOpen || avatarEmotesOpen || showLeaderboard)) { navigateBack() }
+
+    LaunchedEffect(startPage, initialAccountId) {
+        when (startPage) {
+            "profile" -> openProfile(initialAccountId)
+            "listMaker" -> { page = "listMaker"; loadFollowing() }
+            "lists" -> { page = "lists"; loadLists() }
+            else -> { page = "browser"; loadFollowing(); loadLevels(0) }
+        }
+    }
+
+    Dialog(onDismissRequest = { navigateBack() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { navigateBack() }) { Text("‹", fontSize = 25.sp) }
+                    Text(
+                        when (page) {
+                            "profile" -> profile?.username ?: "Профиль"
+                            "level" -> levelDetail?.level?.name ?: selectedLevel?.name ?: "Уровень"
+                            "filters" -> "Фильтры уровней"
+                            "playerLevels" -> "Уровни игрока"
+                            "listMaker" -> "Level List Maker"
+                            "lists" -> "Списки уровней"
+                            "listDetail" -> selectedList?.name ?: "Список"
+                            else -> "GD Browser"
+                        }, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    )
+                    TextButton(onClick = { openProfile(session.accountId) }) { Text("Профиль", color = Accent) }
+                }
+
+                when (page) {
+                    "browser" -> {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            FilterChip(searchType == "levels", { searchType = "levels" }, label = { Text("Уровни") })
+                            FilterChip(searchType == "players", { searchType = "players" }, label = { Text("Игроки") })
+                            FilterChip(searchType == "lists", { searchType = "lists" }, label = { Text("Списки") })
+                        }
+                        OutlinedTextField(
+                            value = query, onValueChange = {
+                                query = it
+                                if (searchType == "lists") { searchLists = emptyList(); searchListsLoaded = false; canLoadMoreSearchLists = false }
+                            }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            singleLine = true, label = { Text(when (searchType) { "levels" -> "Название или ID уровня"; "players" -> "Имя или Player ID"; else -> "Название списка" }) },
+                        )
+                        if (searchType == "levels") {
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(31 to "Hyped", 2 to "Like", 1 to "Download", 4 to "Recent", 3 to "Trending", 7 to "Magic", 11 to "Awarded", 12 to "Followed", 13 to "Friends").forEach { (value, label) ->
+                                    FilterChip(sort == value, { sort = value; loadLevels(0, value) }, label = { Text(label) })
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { page = "filters" }, modifier = Modifier.weight(1f)) { Text("⚙ Фильтры${if (diffCode != null || demonTier != null || lengthCode != null) " •" else ""}") }
+                                Button(onClick = { loadLevels(0) }, enabled = !loading, modifier = Modifier.weight(1f)) { Text("Искать") }
+                            }
+                        } else if (searchType == "lists") {
+                            if (query.isBlank()) {
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(2 to "Most liked", 1 to "Most downloaded", 3 to "Trending", 4 to "Recent").forEach { (value, label) ->
+                                        FilterChip(listSearchSort == value, { listSearchSort = value; loadListSearch(0, value) }, label = { Text(label) })
+                                    }
+                                }
+                            } else {
+                                Text("Поиск списков по названию", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp))
+                            }
+                            Button(onClick = { loadListSearch(0) }, Modifier.fillMaxWidth().padding(horizontal = 12.dp), enabled = !loading) { Text(if (query.isBlank()) "Показать списки" else "Найти список") }
+                        } else {
+                            Button(onClick = {
+                                scope.launch {
+                                    loading = true; error = null
+                                    try { players = api.browsePlayers(session, query) }
+                                    catch (e: Exception) { error = e.message ?: "Поиск игроков не удался." }
+                                    finally { loading = false }
+                                }
+                            }, Modifier.fillMaxWidth().padding(horizontal = 12.dp), enabled = !loading && query.isNotBlank()) { Text("Найти игрока") }
+                        }
+                        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp))
+                        error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp), fontSize = 12.sp) }
+                        notice?.let { Text(it, color = Accent, modifier = Modifier.padding(horizontal = 12.dp), fontSize = 12.sp) }
+                        LazyColumn(
+                            Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp),
+                        ) {
+                            if (searchType == "players") {
+                                items(players, key = { it.accountId }) { player ->
+                                    Card(Modifier.fillMaxWidth().clickable { openProfile(player.accountId) }) {
+                                        Row(Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            GdLocalAvatar(player.accountId, player.username, 46.dp)
+                                            Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                                Text(player.username, fontWeight = FontWeight.Bold)
+                                                Text("Account ID ${player.accountId} · Player ID ${player.userId}", color = Muted, fontSize = 11.sp)
+                                            }
+                                            Text("›", color = Accent, fontSize = 24.sp)
+                                        }
+                                    }
+                                }
+                            } else if (searchType == "lists") {
+                                items(searchLists, key = { "search_list_${it.id}" }) { list ->
+                                    Card(Modifier.fillMaxWidth().clickable { openList(list) }) {
+                                        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(list.name, fontWeight = FontWeight.Bold)
+                                            Text("${list.creator} · ${list.levelIds.size} уровней", color = Muted, fontSize = 11.sp)
+                                            Text("↓ ${list.downloads} · ${list.likes} ♥", color = Muted, fontSize = 11.sp)
+                                            if (list.description.isNotBlank()) Text(list.description, color = Muted, fontSize = 12.sp, maxLines = 2)
+                                            Text("Открыть список →", color = Accent, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                                if (searchLists.isEmpty() && searchListsLoaded && !loading && error == null) item {
+                                    Text("Списки не найдены. Введи другое название или выбери другую сортировку.", color = Muted, modifier = Modifier.padding(12.dp))
+                                }
+                                if (canLoadMoreSearchLists) item {
+                                    OutlinedButton(onClick = { loadListSearch(searchListsPage + 1) }, enabled = !loading, modifier = Modifier.fillMaxWidth()) { Text(if (loading) "Загрузка…" else "Следующая страница списков") }
+                                }
+                            } else {
+                                items(levels, key = { it.id }) { level ->
+                                    Card(Modifier.fillMaxWidth()) {
+                                        Column(Modifier.padding(11.dp)) {
+                                            Row(Modifier.fillMaxWidth().clickable { openLevel(level) }, verticalAlignment = Alignment.CenterVertically) {
+                                                coil.compose.AsyncImage(
+                                                    model = "https://levelthumbs.prevter.me/thumbnail/${level.id}/small",
+                                                    contentDescription = "Level thumbnail",
+                                                    modifier = Modifier.size(width = 104.dp, height = 60.dp).clip(RoundedCornerShape(8.dp)),
+                                                    contentScale = ContentScale.Crop,
+                                                )
+                                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                                    Text(level.name, fontWeight = FontWeight.Bold, maxLines = 2)
+                                                    Text("${level.creator} · Player ID ${level.creatorId}", color = Muted, fontSize = 10.sp, maxLines = 1)
+                                                    Text("${level.difficulty}${if (level.stars > 0) " · ★ ${level.stars}" else ""}", color = Accent, fontSize = 11.sp)
+                                                }
+                                            }
+                                            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text("↓ ${level.downloads}   Rating score ${level.likes - level.dislikes}", color = Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                                                TextButton(onClick = {
+                                                    val wasAdded = level.id in draftIds
+                                                    draftIds = if (wasAdded) draftIds - level.id else draftIds + level.id
+                                                    notice = if (wasAdded) "Уровень убран из списка" else "Уровень добавлен в список"
+                                                }) { Text(if (level.id in draftIds) "✓ В списке" else "+ В список") }
+                                            }
+                                            TextButton(onClick = { openLevel(level) }) { Text("Открыть уровень →", color = Accent) }
+                                        }
+                                    }
+                                }
+                                if (levels.isNotEmpty()) item {
+                                    OutlinedButton(onClick = { loadLevels(pageNumber + 1) }, enabled = !loading, modifier = Modifier.fillMaxWidth()) { Text(if (loading) "Загрузка…" else "Следующая страница") }
+                                }
+                            }
+                        }
+                    }
+                    "filters" -> {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Сложность", fontWeight = FontWeight.Bold)
+                            val difficultyOptions = listOf(null to "Any", -3 to "Auto", 1 to "Easy", 2 to "Normal", 3 to "Hard", 4 to "Harder", 5 to "Insane", -2 to "Demon")
+                            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                difficultyOptions.forEach { (value, label) -> FilterChip(diffCode == value && (value != -2 || demonTier == null), { diffCode = value; if (value != -2) demonTier = null }, label = { Text(label) }) }
+                            }
+                            Text("Demon difficulty", fontWeight = FontWeight.Bold)
+                            val demonOptions = listOf(1 to "Easy Demon", 2 to "Medium Demon", 3 to "Hard Demon", 4 to "Insane Demon", 5 to "Extreme Demon")
+                            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                demonOptions.forEach { (value, label) -> FilterChip(demonTier == value, { demonTier = value; diffCode = -2 }, label = { Text(label) }) }
+                            }
+                            Text("Length", fontWeight = FontWeight.Bold)
+                            val lengthOptions = listOf(null to "Any", 0 to "Tiny", 1 to "Short", 2 to "Medium", 3 to "Long", 4 to "XL", 5 to "Plat")
+                            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                lengthOptions.forEach { (value, label) -> FilterChip(lengthCode == value, { lengthCode = value }, label = { Text(label) }) }
+                            }
+                            OutlinedButton(onClick = { diffCode = null; demonTier = null; lengthCode = null }, modifier = Modifier.fillMaxWidth()) { Text("Сбросить фильтры") }
+                            Button(onClick = { page = "browser"; loadLevels(0) }, modifier = Modifier.fillMaxWidth()) { Text("Применить фильтры") }
+                            Text("Magic / Trending / Awarded / Followed / Friends находятся во вкладках браузера.", color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                    "profile" -> {
+                        val p = profile
+                        if (loading && p == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        if (p != null) LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                            item {
+                                Card(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        GdLocalAvatar(p.accountId, p.username, 96.dp)
+                                        Text(p.username, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 7.dp))
+                                        Text("Account ID ${p.accountId} · Player ID ${p.userId}", color = Muted, fontSize = 11.sp)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.padding(top = 6.dp)) {
+                                            OutlinedButton(onClick = { avatarTargetId = p.accountId; avatarPicker.launch(arrayOf("image/*")) }) { Text("Фото / crop") }
+                                            OutlinedButton(onClick = { avatarTargetId = p.accountId; avatarEmotesOpen = true }) { Text("GD emoji") }
+                                        }
+                                        if (p.accountId != session.accountId) {
+                                            Button(onClick = {
+                                                scope.launch {
+                                                    loading = true
+                                                    try {
+                                                        val follow = p.accountId !in followingIds && !p.isFollowing
+                                                        api.setFollowing(session, p.accountId, follow)
+                                                        followingIds = if (follow) followingIds + p.accountId else followingIds - p.accountId
+                                                        profile = api.getBrowserProfile(session, p.accountId)
+                                                        notice = if (follow) "Подписка оформлена через Geometry Dash" else "Вы отписались через Geometry Dash"
+                                                    } catch (e: Exception) { error = e.message }
+                                                    finally { loading = false }
+                                                }
+                                            }, modifier = Modifier.fillMaxWidth()) { Text(if (p.accountId in followingIds || p.isFollowing) "Отписаться" else "Подписаться") }
+                                        } else Text("Ваш профиль Geometry Dash", color = Muted, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                            item {
+                                Text("Статистика Geometry Dash", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                val stats = listOf(
+                                    "Stars" to p.stars.toString(), "Demons" to p.demons.toString(), "Diamonds" to p.diamonds.toString(),
+                                    "Creator points" to p.creatorPoints.toString(), "Moons" to p.moons.toString(), "Global rank" to p.rank.takeIf { it > 0 }?.toString().orEmpty().ifBlank { "—" },
+                                    "Followers" to p.followers.takeIf { it >= 0 }?.toString().orEmpty().ifBlank { "—" },
+                                    "Following" to p.following.takeIf { it >= 0 }?.toString().orEmpty().ifBlank { "—" },
+                                )
+                                stats.chunked(2).forEach { pair -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    pair.forEach { (label, value) -> Card(Modifier.weight(1f)) { Column(Modifier.padding(11.dp)) { Text(label, color = Muted, fontSize = 10.sp); Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold) } } }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                } }
+                            }
+                            item {
+                                OutlinedButton(
+                                    onClick = {
+                                        val expanding = !showProfileLists
+                                        showProfileLists = expanding
+                                        if (expanding && !profileListsLoaded && !loading) {
+                                            profileLists = emptyList()
+                                            profileListsPage = 0
+                                            loadMoreProfileLists(0)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(if (showProfileLists) "Скрыть списки игрока  ⌃" else "Списки игрока  ⌄")
+                                }
+                            }
+                            if (showProfileLists) {
+                                item { Text("Опубликованные списки этого аккаунта в Geometry Dash", color = Muted, fontSize = 12.sp) }
+                                if (profileLists.isEmpty() && loading) item {
+                                    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+                                }
+                                if (profileLists.isEmpty() && profileListsLoaded && !loading) item {
+                                    Text("У этого игрока пока нет публичных списков.", color = Muted, fontSize = 12.sp)
+                                }
+                                items(profileLists, key = { "profile_list_${it.id}" }) { list ->
+                                    Card(Modifier.fillMaxWidth().clickable { openList(list) }) {
+                                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(list.name, fontWeight = FontWeight.Bold)
+                                            Text("${list.levelIds.size} уровней · ↓ ${list.downloads} · ${list.likes} ♥", color = Muted, fontSize = 11.sp)
+                                            if (list.description.isNotBlank()) Text(list.description, color = Muted, fontSize = 12.sp, maxLines = 2)
+                                            Text("Открыть список →", color = Accent, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                                if (canLoadMoreProfileLists) item {
+                                    OutlinedButton(
+                                        onClick = { loadMoreProfileLists(profileListsPage + 1) },
+                                        enabled = !loading,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { Text(if (loading) "Загрузка…" else "Ещё списки игрока") }
+                                }
+                            }
+                            item {
+                                OutlinedButton(
+                                    onClick = {
+                                        val expanding = !showProfileLevelComments
+                                        showProfileLevelComments = expanding
+                                        if (expanding && !profileLevelCommentsLoaded && !loading) {
+                                            profileLevelComments = emptyList()
+                                            profileLevelCommentPage = 0
+                                            loadMoreProfileLevelComments(0)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(if (showProfileLevelComments) "Скрыть комментарии к уровням  ⌃" else "Комментарии к уровням  ⌄")
+                                }
+                            }
+                            if (showProfileLevelComments) {
+                                item {
+                                    Text("Публичные комментарии игрока под уровнями Geometry Dash", color = Muted, fontSize = 12.sp)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        FilterChip(
+                                            selected = !profileLevelCommentsMostLiked,
+                                            onClick = {
+                                                if (profileLevelCommentsMostLiked) {
+                                                    profileLevelCommentsMostLiked = false
+                                                    profileLevelComments = emptyList()
+                                                    profileLevelCommentPage = 0
+                                                    profileLevelCommentsLoaded = false
+                                                    loadMoreProfileLevelComments(0)
+                                                }
+                                            },
+                                            label = { Text("Новые") },
+                                        )
+                                        FilterChip(
+                                            selected = profileLevelCommentsMostLiked,
+                                            onClick = {
+                                                if (!profileLevelCommentsMostLiked) {
+                                                    profileLevelCommentsMostLiked = true
+                                                    profileLevelComments = emptyList()
+                                                    profileLevelCommentPage = 0
+                                                    profileLevelCommentsLoaded = false
+                                                    loadMoreProfileLevelComments(0)
+                                                }
+                                            },
+                                            label = { Text("Популярные") },
+                                        )
+                                        Spacer(Modifier.weight(1f))
+                                        if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    }
+                                }
+                                if (profileLevelComments.isEmpty() && profileLevelCommentsLoaded && !loading) item {
+                                    Text("Публичных комментариев к уровням не найдено.", color = Muted, fontSize = 12.sp)
+                                }
+                                items(profileLevelComments, key = { "profile_level_comment_${it.id}" }) { levelComment ->
+                                    Card(Modifier.fillMaxWidth()) {
+                                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                Text("${levelComment.age} · ${levelComment.likes} ♥ · ${levelComment.percent}%", color = Muted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                                                Text("Level ID ${levelComment.levelId}", color = Accent, fontSize = 10.sp)
+                                            }
+                                            GdMessageText(levelComment.text)
+                                            TextButton(onClick = { openCommentedLevel(levelComment.levelId) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                                                Text("Открыть уровень →", color = Accent)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (profileLevelComments.isNotEmpty()) item {
+                                    OutlinedButton(
+                                        onClick = { loadMoreProfileLevelComments() },
+                                        enabled = !loading && profileLevelComments.size >= 20,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { Text(if (loading) "Загрузка…" else "Ещё комментарии") }
+                                }
+                            }
+                            item {
+                                Text("Иконки игрока", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text("Cube ${p.cube} · Ship ${p.ship} · Ball ${p.ball} · UFO ${p.ufo} · Wave ${p.wave} · Robot ${p.robot} · Spider ${p.spider} · Swing ${p.swing} · Jetpack ${p.jetpack}", color = Muted, fontSize = 12.sp)
+                                Text("Цвета: ${p.color1} / ${p.color2}", color = Muted, fontSize = 12.sp)
+                                OutlinedButton(onClick = { loadPlayerLevels(p) }, modifier = Modifier.fillMaxWidth()) { Text("Уровни игрока ${p.username}") }
+                            }
+                            item {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Посты профиля Geometry Dash", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    if (p.accountId == session.accountId) TextButton(onClick = { postDraft = ""; page = "postEditor" }) { Text("＋ Пост") }
+                                }
+                            }
+                            items(profileComments, key = { it.id }) { post ->
+                                Card(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text("${post.age} · ${post.likes} ♥", color = Muted, fontSize = 10.sp)
+                                        // These are server-side Geometry Dash account comments (profile posts).
+                                        GdMessageText(post.text)
+                                    }
+                                }
+                            }
+                            item {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        scope.launch { loading = true; try { profileComments = profileComments + api.getAccountComments(session, p.accountId, ++profilePage) } catch (e: Exception) { error = e.message }; loading = false }
+                                    }, modifier = Modifier.weight(1f)) { Text("Ещё посты") }
+                                    OutlinedButton(onClick = { loadFollowing() }, modifier = Modifier.weight(1f)) { Text("Обновить подписки") }
+                                }
+                            }
+                            notice?.let { item { Text(it, color = Accent, fontSize = 12.sp) } }
+                            error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) } }
+                        }
+                    }
+                    "postEditor" -> {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Новый пост на твоём профиле Geometry Dash", fontWeight = FontWeight.Bold)
+                            OutlinedTextField(
+                                value = postDraft,
+                                onValueChange = { postDraft = it.take(140) },
+                                modifier = Modifier.fillMaxWidth(),
+                                minLines = 3,
+                                label = { Text("До 140 символов") },
+                            )
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(
+                                    onClick = { postEmotePickerOpen = true },
+                                    enabled = countGdEmoteTokens(postDraft) < 10,
+                                ) { Text("😀 GD emoji") }
+                                Spacer(Modifier.weight(1f))
+                                Text("${postDraft.length}/140 · ${countGdEmoteTokens(postDraft)}/10", color = Muted, fontSize = 11.sp)
+                            }
+                            if (postDraft.isNotBlank()) {
+                                Text("Предпросмотр", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Card(Modifier.fillMaxWidth()) { Box(Modifier.padding(12.dp)) { GdMessageText(postDraft) } }
+                            }
+                            Text("GD emotes отправляются как игровые токены вида :example: и отображаются спрайтами.", color = Muted, fontSize = 11.sp)
+                            Button(onClick = {
+                                scope.launch {
+                                    loading = true; error = null
+                                    try {
+                                        api.postAccountComment(session, postDraft)
+                                        profileComments = api.getAccountComments(session, session.accountId, 0)
+                                        profilePage = 0
+                                        postDraft = ""
+                                        page = "profile"
+                                        notice = "Пост опубликован в Geometry Dash"
+                                    } catch (e: Exception) { error = e.message }
+                                    finally { loading = false }
+                                }
+                            }, enabled = !loading && postDraft.isNotBlank() && countGdEmoteTokens(postDraft) <= 10 && profile?.accountId == session.accountId, modifier = Modifier.fillMaxWidth()) { Text("Опубликовать на GD") }
+                            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                    "playerLevels" -> {
+                        Column(Modifier.weight(1f)) {
+                            Text("Уровни автора ${selectedPlayer?.username ?: profile?.username.orEmpty()}", modifier = Modifier.padding(12.dp), color = Muted)
+                            LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(levels, key = { it.id }) { level ->
+                                    Card(Modifier.fillMaxWidth().clickable { openLevel(level) }) {
+                                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            coil.compose.AsyncImage("https://levelthumbs.prevter.me/thumbnail/${level.id}/small", null, Modifier.size(100.dp, 58.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                                            Column(Modifier.weight(1f).padding(start = 10.dp)) { Text(level.name, fontWeight = FontWeight.Bold); Text("ID ${level.id} · ${level.difficulty}", color = Muted, fontSize = 11.sp); Text("↓ ${level.downloads} · Rating score ${level.likes - level.dislikes}", color = Muted, fontSize = 11.sp) }
+                                        }
+                                    }
+                                }
+                            }
+                            if (levels.isNotEmpty()) TextButton(onClick = { selectedPlayer?.let { loadPlayerLevels(it, pageNumber + 1) } }, enabled = !loading) { Text("Ещё уровни") }
+                        }
+                    }
+                    "level" -> {
+                        val detail = levelDetail
+                        if (loading && detail == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        if (detail != null) LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            item {
+                                Card(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        coil.compose.AsyncImage(
+                                            model = "https://levelthumbs.prevter.me/thumbnail/${detail.level.id}/medium",
+                                            contentDescription = "Level thumbnail",
+                                            modifier = Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(10.dp)),
+                                            contentScale = ContentScale.Crop,
+                                        )
+                                        Text(detail.level.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                                        Text("by ${detail.level.creator} · Creator Player ID ${detail.level.creatorId}", color = Muted, fontSize = 12.sp)
+                                        if (detail.level.creatorAccountId > 0L) TextButton(onClick = { openProfile(detail.level.creatorAccountId) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("Открыть профиль автора", color = Accent) }
+                                        Text("ID ${detail.level.id} · ${detail.level.difficulty} · ${detail.level.length.levelLabel()} · ${detail.level.stars} stars", color = Accent, fontSize = 12.sp)
+                                        Text("Downloads ${detail.level.downloads} · Rating score ${displayedRatingScore ?: (detail.level.likes - detail.level.dislikes)}", fontSize = 12.sp, modifier = Modifier.padding(top = 7.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (detail.level.highDetail) FilterChip(selected = true, onClick = {}, label = { Text("High Object Count") })
+                                            if (detail.level.hasLowDetailMode) FilterChip(selected = detail.level.lowDetailModeEnabled, onClick = {}, label = { Text(if (detail.level.lowDetailModeEnabled) "LDM enabled" else "LDM available") })
+                                            Text("${detail.objects} objects · Epic ${detail.level.epic}/3", color = Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterVertically))
+                                        }
+                                        Text("Description", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+                                        Text(detail.level.description.ifBlank { "Без описания" }, fontSize = 13.sp)
+                                        Text("Copy: ${when (detail.copyable) { true -> "Allowed"; false -> "Disabled"; null -> "Unknown" }}", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 7.dp))
+                                        Text("Password: ${detail.password ?: if (detail.copyable == true) "Not required" else "—"}", color = Muted, fontSize = 11.sp)
+                                        if (!detail.password.isNullOrBlank()) TextButton(onClick = { clipboard.setText(AnnotatedString(detail.password)); notice = "Пароль скопирован" }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("Copy password", color = Accent) }
+                                        if (detail.uploaded.isNotBlank() || detail.updated.isNotBlank()) Text("Uploaded ${detail.uploaded} · Updated ${detail.updated}", color = Muted, fontSize = 10.sp)
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            OutlinedButton(onClick = { clipboard.setText(AnnotatedString(detail.level.id.toString())); notice = "Level ID скопирован" }, modifier = Modifier.weight(1f)) { Text("Copy ID") }
+                                            OutlinedButton(onClick = { gdlvlExporter.launch("${detail.level.id}_${detail.level.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.gdlvl") }, modifier = Modifier.weight(1f), enabled = detail.levelString.isNotBlank()) { Text("Download .gdlvl") }
+                                        }
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = {
+                                                scope.launch {
+                                                    val voteKey = "level_vote_${session.accountId}_${detail.level.id}"
+                                                    if (prefs.getInt(voteKey, 0) != 0 || levelVote != 0) {
+                                                        notice = "Ты уже оценил этот уровень с этого аккаунта."
+                                                        return@launch
+                                                    }
+                                                    loading = true
+                                                    try {
+                                                        val baseScore = (detail.level.likes - detail.level.dislikes).toInt()
+                                                        api.setLevelLike(session, detail.level.id, true)
+                                                        val newScore = (displayedRatingScore ?: baseScore) + 1
+                                                        prefs.edit()
+                                                            .putInt(voteKey, 1)
+                                                            .putInt("level_rating_base_${session.accountId}_${detail.level.id}", baseScore)
+                                                            .putInt("level_rating_score_${session.accountId}_${detail.level.id}", newScore)
+                                                            .apply()
+                                                        levelVote = 1
+                                                        displayedRatingScore = newScore
+                                                        val updatedLevel = detail.level.copy(likes = detail.level.likes + 1)
+                                                        levelDetail = detail.copy(level = updatedLevel)
+                                                        selectedLevel = updatedLevel
+                                                        levels = levels.map { if (it.id == updatedLevel.id) updatedLevel else it }
+                                                        notice = "Лайк отправлен Geometry Dash"
+                                                    } catch (e: Exception) { error = e.message }
+                                                    finally { loading = false }
+                                                }
+                                            }, modifier = Modifier.weight(1f), enabled = !loading && levelVote == 0) {
+                                                Text(if (levelVote == 1) "♥ Liked" else "♥ Like")
+                                            }
+                                            OutlinedButton(onClick = {
+                                                scope.launch {
+                                                    val voteKey = "level_vote_${session.accountId}_${detail.level.id}"
+                                                    if (prefs.getInt(voteKey, 0) != 0 || levelVote != 0) {
+                                                        notice = "Ты уже оценил этот уровень с этого аккаунта."
+                                                        return@launch
+                                                    }
+                                                    loading = true
+                                                    try {
+                                                        val baseScore = (detail.level.likes - detail.level.dislikes).toInt()
+                                                        api.setLevelLike(session, detail.level.id, false)
+                                                        val newScore = (displayedRatingScore ?: baseScore) - 1
+                                                        prefs.edit()
+                                                            .putInt(voteKey, -1)
+                                                            .putInt("level_rating_base_${session.accountId}_${detail.level.id}", baseScore)
+                                                            .putInt("level_rating_score_${session.accountId}_${detail.level.id}", newScore)
+                                                            .apply()
+                                                        levelVote = -1
+                                                        displayedRatingScore = newScore
+                                                        val updatedLevel = detail.level.copy(dislikes = detail.level.dislikes + 1)
+                                                        levelDetail = detail.copy(level = updatedLevel)
+                                                        selectedLevel = updatedLevel
+                                                        levels = levels.map { if (it.id == updatedLevel.id) updatedLevel else it }
+                                                        notice = "Dislike отправлен Geometry Dash"
+                                                    } catch (e: Exception) { error = e.message }
+                                                    finally { loading = false }
+                                                }
+                                            }, modifier = Modifier.weight(1f), enabled = !loading && levelVote == 0) {
+                                                Text(if (levelVote == -1) "👎 Disliked" else "👎 Dislike")
+                                            }
+                                        }
+                                        TextButton(onClick = {
+                                            scope.launch { loading = true; try { leaderboard = api.getLevelLeaderboard(session, detail.level.id, platformer = detail.level.length == 5); showLeaderboard = true } catch (e: Exception) { error = e.message }; loading = false }
+                                        }) { Text("Level leaderboard →", color = Accent) }
+                                        notice?.let { Text(it, color = Accent, fontSize = 11.sp) }
+                                        error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 11.sp) }
+                                    }
+                                }
+                            }
+                            item {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Комментарии", fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    FilterChip(!commentsByLikes, { commentsByLikes = false; scope.launch { comments = api.getLevelComments(session, detail.level.id, 0, false); commentPage = 0 } }, label = { Text("New") })
+                                    FilterChip(commentsByLikes, { commentsByLikes = true; scope.launch { comments = api.getLevelComments(session, detail.level.id, 0, true); commentPage = 0 } }, label = { Text("Likes") })
+                                }
+                                OutlinedTextField(commentDraft, { commentDraft = it.take(100) }, Modifier.fillMaxWidth(), label = { Text("Комментарий · до 100 символов") }, minLines = 2)
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedButton(onClick = { commentEmotePickerOpen = true }, enabled = countGdEmoteTokens(commentDraft) < 10) {
+                                        Text("😀 GD Emoji")
+                                    }
+                                    Text("Токены отображаются игровыми спрайтами.", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 8.dp))
+                                }
+                                Button(onClick = {
+                                    scope.launch {
+                                        loading = true
+                                        try { api.postLevelComment(session, detail.level.id, commentDraft); commentDraft = ""; comments = api.getLevelComments(session, detail.level.id, 0, commentsByLikes); commentPage = 0; notice = "Комментарий опубликован" }
+                                        catch (e: Exception) { error = e.message }
+                                        finally { loading = false }
+                                    }
+                                }, enabled = !loading && commentDraft.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Отправить комментарий") }
+                            }
+                            if (commentDraft.isNotBlank()) item {
+                                Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("Предпросмотр комментария", color = Muted, fontSize = 10.sp)
+                                    Surface(Modifier.fillMaxWidth(), color = PanelBackground, shape = RoundedCornerShape(10.dp)) {
+                                        Box(Modifier.padding(10.dp)) { GdMessageText(commentDraft) }
+                                    }
+                                }
+                            }
+                            items(comments, key = { it.id }) { comment ->
+                                Card(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(11.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(comment.user, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${comment.age} · ${comment.percent}% · ♥ ${comment.likes}", color = Muted, fontSize = 10.sp)
+                                        }
+                                        GdMessageText(comment.text)
+                                        val storedCommentVote = commentVotes[comment.id]
+                                            ?: prefs.getInt("comment_vote_${session.accountId}_${comment.id}", 0)
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                                            TextButton(
+                                                enabled = !loading && storedCommentVote == 0,
+                                                onClick = {
+                                                    scope.launch {
+                                                        val voteKey = "comment_vote_${session.accountId}_${comment.id}"
+                                                        if ((commentVotes[comment.id] ?: prefs.getInt(voteKey, 0)) != 0) return@launch
+                                                        loading = true
+                                                        try {
+                                                            api.setLevelCommentLike(session, detail.level.id, comment.id, true)
+                                                            prefs.edit().putInt(voteKey, 1).apply()
+                                                            commentVotes = commentVotes + (comment.id to 1)
+                                                            comments = comments.map { row -> if (row.id == comment.id) row.copy(likes = row.likes + 1) else row }
+                                                            notice = "Комментарий понравился"
+                                                        } catch (e: Exception) { error = e.message }
+                                                        finally { loading = false }
+                                                    }
+                                                },
+                                            ) { Text(if (storedCommentVote == 1) "♥ Liked" else "♥ Like") }
+                                            TextButton(
+                                                enabled = !loading && storedCommentVote == 0,
+                                                onClick = {
+                                                    scope.launch {
+                                                        val voteKey = "comment_vote_${session.accountId}_${comment.id}"
+                                                        if ((commentVotes[comment.id] ?: prefs.getInt(voteKey, 0)) != 0) return@launch
+                                                        loading = true
+                                                        try {
+                                                            api.setLevelCommentLike(session, detail.level.id, comment.id, false)
+                                                            prefs.edit().putInt(voteKey, -1).apply()
+                                                            commentVotes = commentVotes + (comment.id to -1)
+                                                            notice = "Дизлайк комментария отправлен"
+                                                        } catch (e: Exception) { error = e.message }
+                                                        finally { loading = false }
+                                                    }
+                                                },
+                                            ) { Text(if (storedCommentVote == -1) "👎 Disliked" else "👎 Dislike") }
+                                        }
+                                    }
+                                }
+                            }
+                            item {
+                                OutlinedButton(onClick = {
+                                    scope.launch { loading = true; try { val more = api.getLevelComments(session, detail.level.id, commentPage + 1, commentsByLikes); comments = comments + more; commentPage++ } catch (e: Exception) { error = e.message }; loading = false }
+                                }, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text("Следующая страница комментариев") }
+                            }
+                        }
+                        if (showLeaderboard) AlertDialog(
+                            onDismissRequest = { showLeaderboard = false },
+                            title = { Text("Leaderboard · ${detail?.level?.name}") },
+                            text = { LazyColumn(Modifier.heightIn(max = 420.dp)) { items(leaderboard) { score ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("#${score.rank.takeIf { it > 0 } ?: "—"}  ${score.username}", Modifier.weight(1f))
+                                    val result = if (detail?.level?.length == 5) {
+                                        val ms = score.percent.coerceAtLeast(0)
+                                        "%d:%02d.%03d".format(ms / 60_000, (ms / 1_000) % 60, ms % 1_000)
+                                    } else "${score.percent}%"
+                                    Text(result, color = Accent)
+                                }
+                            } } },
+                            confirmButton = { TextButton(onClick = { showLeaderboard = false }) { Text("Закрыть") } },
+                        )
+                    }
+                    "listMaker" -> {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Собери список из уровней и опубликуй его на сервер Geometry Dash.", color = Muted, fontSize = 12.sp)
+                            OutlinedTextField(draftName, { draftName = it.take(32) }, Modifier.fillMaxWidth(), label = { Text("Название списка") }, singleLine = true)
+                            OutlinedTextField(draftDescription, { draftDescription = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("Описание") }, minLines = 2)
+                            Text("Уровней: ${draftIds.size}", fontWeight = FontWeight.Bold)
+                            draftIds.forEach { id -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("Level $id", Modifier.weight(1f)); TextButton(onClick = { draftIds = draftIds - id }) { Text("Убрать") } } }
+                            OutlinedButton(onClick = {
+                                browserReturnPage = "listMaker"
+                                page = "browser"
+                                searchType = "levels"
+                                query = ""
+                            }, Modifier.fillMaxWidth()) { Text("Найти уровни для списка") }
+                            Button(onClick = {
+                                scope.launch {
+                                    loading = true; error = null
+                                    try { val id = api.createLevelList(session, draftName, draftDescription, draftIds); notice = "Список опубликован в Geometry Dash · ID $id"; draftName = ""; draftDescription = ""; draftIds = emptyList(); loadLists(); page = "lists" }
+                                    catch (e: Exception) { error = e.message ?: "Не удалось опубликовать список." }
+                                    finally { loading = false }
+                                }
+                            }, Modifier.fillMaxWidth(), enabled = !loading && draftName.isNotBlank() && draftIds.isNotEmpty()) { Text(if (loading) "Публикация…" else "Опубликовать список на GD") }
+                            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                            notice?.let { Text(it, color = Accent) }
+                        }
+                    }
+                    "lists" -> {
+                        Column(Modifier.weight(1f).fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = {
+                                    draftName = ""; draftDescription = ""; draftIds = emptyList()
+                                    listMakerReturnPage = "lists"
+                                    page = "listMaker"
+                                }, modifier = Modifier.weight(1f)) { Text("＋ Новый список") }
+                                OutlinedButton(onClick = { loadLists() }, enabled = !loading) { Text("↻") }
+                            }
+                            if (loading && ownedLists.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                            if (!loading && ownedLists.isEmpty() && error == null) Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { Text("У тебя пока нет опубликованных списков.", color = Muted) }
+                            error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
+                            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(ownedLists, key = { it.id }) { list ->
+                                    Card(Modifier.fillMaxWidth().clickable { openList(list) }) {
+                                        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(list.name, fontWeight = FontWeight.Bold)
+                                            Text("${list.levelIds.size} уровней · ↓ ${list.downloads} · ${list.likes} ♥", color = Muted, fontSize = 11.sp)
+                                            if (list.description.isNotBlank()) Text(list.description, color = Muted, fontSize = 12.sp, maxLines = 2)
+                                            Text("Открыть список →", color = Accent, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                                if (canLoadMoreLists) item {
+                                    OutlinedButton(
+                                        onClick = { loadLists(ownedListsPage + 1) },
+                                        enabled = !loading,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { Text(if (loading) "Загрузка…" else "Ещё списки") }
+                                }
+                            }
+                        }
+                    }
+                    "listDetail" -> {
+                        val list = selectedList
+                        if (list != null) {
+                            Column(Modifier.weight(1f).fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(list.name, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                                    Text("${list.creator} · ${list.levelIds.size} уровней · ↓ ${list.downloads} · ${list.likes} ♥", color = Muted, fontSize = 11.sp)
+                                    if (list.description.isNotBlank()) Text(list.description, color = Muted, fontSize = 12.sp)
+                                }
+                                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(listLevels, key = { it.id }) { level ->
+                                        Card(Modifier.fillMaxWidth().clickable { openLevel(level) }) {
+                                            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                coil.compose.AsyncImage("https://levelthumbs.prevter.me/thumbnail/${level.id}/small", null, Modifier.size(88.dp, 52.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                                                Column(Modifier.weight(1f).padding(start = 9.dp)) { Text(level.name, fontWeight = FontWeight.SemiBold); Text("ID ${level.id} · ${level.difficulty}", color = Muted, fontSize = 11.sp) }
+                                                Text("›", color = Accent, fontSize = 22.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (!loading && listLevels.isEmpty() && list.levelIds.isNotEmpty()) Text("Не удалось получить уровни списка.", color = Muted, modifier = Modifier.padding(12.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (postEmotePickerOpen) {
+        GdEmotePickerDialog(
+            currentCount = countGdEmoteTokens(postDraft),
+            title = "GD emoji для поста",
+            helperText = "Выбери Geometry Dash emote — в пост добавится токен :name:. Максимум 10 emotes.",
+            onPick = { emote ->
+                val token = ":${emote.name}:"
+                if (countGdEmoteTokens(postDraft) < 10 && postDraft.length + token.length <= 140) {
+                    postDraft += token
+                }
+                postEmotePickerOpen = false
+            },
+            onDismiss = { postEmotePickerOpen = false },
+        )
+    }
+    if (commentEmotePickerOpen) {
+        GdEmotePickerDialog(
+            currentCount = countGdEmoteTokens(commentDraft),
+            title = "Эмодзи для комментария",
+            helperText = "Выбери Geometry Dash emote — в комментарий добавится токен :name:.",
+            onPick = { emote ->
+                val token = ":${emote.name}:"
+                if (countGdEmoteTokens(commentDraft) < 10 && commentDraft.length + token.length <= 100) {
+                    commentDraft += token
+                }
+                commentEmotePickerOpen = false
+            },
+            onDismiss = { commentEmotePickerOpen = false },
+        )
+    }
+    if (avatarCropOpen) AlertDialog(
+        onDismissRequest = { avatarCropOpen = false },
+        title = { Text("Обрезка аватарки") },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(170.dp).clip(androidx.compose.foundation.shape.CircleShape)) {
+                    coil.compose.AsyncImage(
+                        model = avatarUri, contentDescription = "Предпросмотр обрезки",
+                        modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = cropZoom, scaleY = cropZoom, translationX = cropX, translationY = cropY),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+                Text("Масштаб", color = Muted, fontSize = 11.sp)
+                androidx.compose.material3.Slider(cropZoom, { cropZoom = it }, valueRange = 1f..3f)
+                Text("Сдвиг по X", color = Muted, fontSize = 11.sp)
+                androidx.compose.material3.Slider(cropX, { cropX = it }, valueRange = -80f..80f)
+                Text("Сдвиг по Y", color = Muted, fontSize = 11.sp)
+                androidx.compose.material3.Slider(cropY, { cropY = it }, valueRange = -80f..80f)
+            }
+        },
+        confirmButton = { TextButton(onClick = {
+            prefs.edit().putString("avatar_${avatarTargetId}", avatarUri).putFloat("avatar_zoom_${avatarTargetId}", cropZoom)
+                .putFloat("avatar_x_${avatarTargetId}", cropX).putFloat("avatar_y_${avatarTargetId}", cropY).putInt("avatar_emote_${avatarTargetId}", 0).apply()
+            avatarCropOpen = false
+        }) { Text("Сохранить") } },
+        dismissButton = { TextButton(onClick = { avatarCropOpen = false }) { Text("Отмена") } },
+    )
+    if (avatarEmotesOpen) AlertDialog(
+        onDismissRequest = { avatarEmotesOpen = false }, title = { Text("Выбрать GD emoji") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 390.dp)) {
+                items(GdEmoteDefinitions.filterNot { it.hidden }.take(100), key = { it.spriteId }) { emote ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        prefs.edit().putString("avatar_${avatarTargetId}", "").putInt("avatar_emote_${avatarTargetId}", emote.spriteId).apply()
+                        avatarUri = null; selectedAvatarEmote = emote.spriteId; avatarEmotesOpen = false
+                    }.padding(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GdEmoteIcon(emote, iconSize = 30.dp)
+                        Text(":${emote.name}:", Modifier.padding(start = 10.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { avatarEmotesOpen = false }) { Text("Закрыть") } },
+    )
+}
+
+@Composable
+private fun GdLocalAvatar(
+    accountId: Long,
+    username: String,
+    size: androidx.compose.ui.unit.Dp,
+    storageKey: String = accountId.toString(),
+) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("gd_social_local", android.content.Context.MODE_PRIVATE) }
+    // The same renderer handles account avatars and thread-local group avatars.
+    val uri = prefs.getString("avatar_$storageKey", null)
+    val emoteId = prefs.getInt("avatar_emote_$storageKey", 0)
+    val zoom = prefs.getFloat("avatar_zoom_$storageKey", 1f)
+    val x = prefs.getFloat("avatar_x_$storageKey", 0f)
+    val y = prefs.getFloat("avatar_y_$storageKey", 0f)
+    when {
+        !uri.isNullOrBlank() -> Box(Modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape)) {
+            coil.compose.AsyncImage(
+                model = uri, contentDescription = "Локальная аватарка $username",
+                modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = zoom, scaleY = zoom, translationX = x, translationY = y),
+                contentScale = ContentScale.Crop,
+            )
+        }
+        emoteId > 0 -> {
+            val emote = GdEmoteDefinitions.firstOrNull { it.spriteId == emoteId }
+            if (emote != null) {
+                Surface(modifier = Modifier.size(size), shape = androidx.compose.foundation.shape.CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Box(contentAlignment = Alignment.Center) { GdEmoteIcon(emote, iconSize = size * 0.78f) }
+                }
+            } else ThreadAvatar(username, accountId, size)
+        }
+        else -> ThreadAvatar(username, accountId, size)
+    }
+}
+
+private fun String.xmlEscaped(): String = replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+private fun Int.levelLabel(): String = when (this) { 0 -> "Tiny"; 1 -> "Short"; 2 -> "Medium"; 3 -> "Long"; 4 -> "XL"; 5 -> "Platformer"; else -> "Unknown length" }
+

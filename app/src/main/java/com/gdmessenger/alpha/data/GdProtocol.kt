@@ -23,9 +23,38 @@ object GdProtocol {
     fun encodeBase64(value: String): String =
         Base64.getEncoder().encodeToString(value.toByteArray(Charsets.UTF_8))
 
+    /** downloadGJLevel22 returns key 4 as Base64(Gzip(level string)). */
+    fun decodeGzipBase64(value: String?): String {
+        if (value.isNullOrBlank()) return ""
+        val bytes = runCatching { Base64.getDecoder().decode(value) }
+            .recoverCatching { Base64.getUrlDecoder().decode(value) }.getOrNull() ?: return value
+        return runCatching {
+            java.util.zip.GZIPInputStream(bytes.inputStream()).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrElse { String(bytes, Charsets.UTF_8).takeIf { it.isNotBlank() } ?: value }
+    }
+
     /** Thread message bodies use the URL-safe Base64 alphabet. */
     fun encodeUrlSafeBase64(value: String): String =
         Base64.getUrlEncoder().encodeToString(value.toByteArray(Charsets.UTF_8))
+
+    /** Geometry Dash CHK helper (SHA-1, cyclic XOR, URL-safe Base64). */
+    fun generateChk(values: List<String>, salt: String, key: String = "29481"): String {
+        val input = values.joinToString("") + salt
+        val digest = java.security.MessageDigest.getInstance("SHA-1")
+            .digest(input.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val keyBytes = key.toByteArray(Charsets.US_ASCII)
+        val xored = ByteArray(digest.length) { i -> (digest[i].code xor keyBytes[i % keyBytes.size].toInt()).toByte() }
+        return Base64.getUrlEncoder().encodeToString(xored)
+    }
+
+    /** Geometry Dash uses cyclic XOR for copy-password fields. */
+    fun decodeXorBase64(value: String?, key: String): String {
+        if (value.isNullOrBlank()) return ""
+        val bytes = runCatching { Base64.getDecoder().decode(value) }
+            .recoverCatching { Base64.getUrlDecoder().decode(value) }.getOrNull() ?: return ""
+        val keyBytes = key.toByteArray(Charsets.US_ASCII)
+        return String(ByteArray(bytes.size) { i -> (bytes[i].toInt() xor keyBytes[i % keyBytes.size].toInt()).toByte() }, Charsets.UTF_8)
+    }
 
     fun parseLoginAccountId(response: String): Long? {
         val clean = response.trim()

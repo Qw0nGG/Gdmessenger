@@ -119,3 +119,18 @@ data class GdLegacyMessage(
     val isRead: Boolean,
     val isSent: Boolean,
 )
+
+/** Geometry Dash account privacy and profile-link settings (getGJUserInfo20/updateGJAccSettings20). */
+data class GdAccountSettings(
+    val messageState: Int = 1,
+    val friendRequestState: Int = 0,
+    val commentHistoryState: Int = 0,
+    val groupInviteState: Int = 1,
+    val youtube: String = "",
+    val twitter: String = "",
+    val twitch: String = "",
+    val instagram: String = "",
+    val tiktok: String = "",
+    val discord: String = "",
+    val customToken: String = "",
+)

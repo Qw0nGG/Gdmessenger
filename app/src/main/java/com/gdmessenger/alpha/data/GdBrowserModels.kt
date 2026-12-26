@@ -144,6 +144,28 @@ internal fun parseGdNotifications(response: String): List<GdGameNotification> {
 internal fun parseGdKeyValues(row: String): Map<String, String> = row.split(":").chunked(2)
     .filter { it.size == 2 }.associate { it[0] to it[1] }
 
+/** Parses the full self-profile response used to populate the account settings editor. */
+internal fun parseGdAccountSettings(response: String, expectedAccountId: Long): GdAccountSettings? {
+    val values = parseGdKeyValues(response.substringBefore('#').trim())
+    if (values["16"]?.toLongOrNull() != expectedAccountId) return null
+    // Every editable field must be present before sending a full update; otherwise an
+    // omitted server value could be mistaken for an empty field and accidentally cleared.
+    if (listOf("18", "19", "20", "44", "45", "50", "58", "59", "60", "61", "62").any { it !in values }) return null
+    return GdAccountSettings(
+        messageState = values["18"]?.toIntOrNull() ?: return null,
+        friendRequestState = values["19"]?.toIntOrNull() ?: return null,
+        commentHistoryState = values["50"]?.toIntOrNull() ?: return null,
+        groupInviteState = values["62"]?.toIntOrNull() ?: return null,
+        youtube = values["20"].orEmpty(),
+        twitter = values["44"].orEmpty(),
+        twitch = values["45"].orEmpty(),
+        discord = values["58"].orEmpty(),
+        instagram = values["59"].orEmpty(),
+        tiktok = values["60"].orEmpty(),
+        customToken = values["61"].orEmpty(),
+    )
+}
+
 internal fun parseGdTildeValues(row: String): Map<String, String> = row.split("~").chunked(2)
     .filter { it.size == 2 }.associate { it[0] to it[1] }
 

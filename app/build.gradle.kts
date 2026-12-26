@@ -12,8 +12,8 @@ android {
         applicationId = "com.gdmessenger.alpha"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.3.0"
+        versionCode = 23
+        versionName = "1.3.1"
 
         // loginGJAccount.php uses a distinct Account Secret.
         buildConfigField("String", "GD_ACCOUNT_SECRET", "\"Wmfv3899gc9\"")

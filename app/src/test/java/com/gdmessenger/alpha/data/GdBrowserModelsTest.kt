@@ -61,6 +61,27 @@ class GdBrowserModelsTest {
         assertEquals("2 weeks", parsed.single().age)
     }
 
+    @Test fun parsesCurrentAccountPrivacyAndSocialSettings() {
+        val row = "1:Niko:2:12345:16:98765:18:1:19:2:20:UC123:44:qwonc:45:qwoncct:50:1:58:qwonc:59:qwonc_ig:60:qwonc_tt:61:ARC-455046199:62:2"
+        val settings = parseGdAccountSettings(row, 98765L)!!
+        assertEquals(1, settings.messageState)
+        assertEquals(2, settings.friendRequestState)
+        assertEquals(1, settings.commentHistoryState)
+        assertEquals(2, settings.groupInviteState)
+        assertEquals("UC123", settings.youtube)
+        assertEquals("qwonc", settings.twitter)
+        assertEquals("qwoncct", settings.twitch)
+        assertEquals("qwonc", settings.discord)
+        assertEquals("qwonc_ig", settings.instagram)
+        assertEquals("qwonc_tt", settings.tiktok)
+        assertEquals("ARC-455046199", settings.customToken)
+    }
+
+    @Test fun refusesAccountSettingsResponseWithoutRequiredPrivacyFields() {
+        assertNull(parseGdAccountSettings("1:Niko:16:98765:18:1:19:2", 98765L))
+        assertNull(parseGdAccountSettings("1:Niko:16:98765:18:1:19:2:50:1:62:2", 123L))
+    }
+
     @Test fun resolvesGlobalLevelListSearchTypes() {
         assertEquals(0, gdLevelListSearchType("my list", 2))
         assertEquals(0, gdLevelListSearchType("  my list  ", 4))

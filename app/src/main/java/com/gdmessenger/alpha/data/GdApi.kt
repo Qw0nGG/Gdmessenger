@@ -547,6 +547,42 @@ class GdApi {
         if (raw.trim() == "-1") emptyList() else parseGdLevelLists(raw)
     }
 
+    /** Loads the signed-in account's privacy and social-link fields from its full profile. */
+    suspend fun getAccountSettings(session: AccountSession): GdAccountSettings = withContext(Dispatchers.IO) {
+        val fields = authFields(session).apply {
+            add("targetAccountID" to session.accountId.toString())
+            add("secret" to BuildConfig.GD_API_SECRET)
+        }
+        val raw = post("getGJUserInfo20.php", fields)
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        parseGdAccountSettings(raw, session.accountId)
+            ?: throw GdApiException("Не удалось прочитать все настройки аккаунта Geometry Dash.", raw)
+    }
+
+    /** Saves privacy, group-invite and social-link settings to the actual Geometry Dash account. */
+    suspend fun updateAccountSettings(session: AccountSession, settings: GdAccountSettings): Unit = withContext(Dispatchers.IO) {
+        val fields = listOf(
+            "accountID" to session.accountId.toString(),
+            "gjp2" to session.gjp2,
+            // updateGJAccSettings20.php requires the Account Secret, not the common API secret.
+            "secret" to BuildConfig.GD_ACCOUNT_SECRET,
+            "mS" to settings.messageState.coerceIn(0, 2).toString(),
+            "frS" to settings.friendRequestState.coerceIn(0, 2).toString(),
+            "cS" to settings.commentHistoryState.coerceIn(0, 2).toString(),
+            "gF" to settings.groupInviteState.coerceIn(0, 2).toString(),
+            "yt" to settings.youtube.trim(),
+            "twitter" to settings.twitter.trim(),
+            "twitch" to settings.twitch.trim(),
+            "instagram" to settings.instagram.trim(),
+            "tiktok" to settings.tiktok.trim(),
+            "discord" to settings.discord.trim(),
+            "custom" to settings.customToken.trim(),
+        )
+        val raw = post("updateGJAccSettings20.php", fields).trim()
+        GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
+        if (raw != "1") throw GdApiException("Geometry Dash не принял настройки аккаунта.", raw)
+    }
+
     suspend fun getBrowserProfile(session: AccountSession, accountId: Long): GdBrowserPlayer = withContext(Dispatchers.IO) {
         require(accountId > 0L) { "Некорректный Account ID." }
         val fields = authFields(session).apply {
@@ -615,6 +651,13 @@ class GdApi {
         GdProtocol.parseServerError(raw)?.let { throw GdApiException(it, raw) }
         parseGdComments(raw)
     }
+
+    /** Geometry Dash identifies list comments by the negative list ID. */
+    suspend fun getListComments(session: AccountSession, listId: Long, page: Int = 0, sortLikes: Boolean = false): List<GdLevelComment> =
+        getLevelComments(session, -kotlin.math.abs(listId), page, sortLikes)
+
+    suspend fun postListComment(session: AccountSession, listId: Long, text: String): String =
+        postLevelComment(session, -kotlin.math.abs(listId), text)
 
     suspend fun postLevelComment(session: AccountSession, levelId: Long, text: String): String = withContext(Dispatchers.IO) {
         require(text.isNotBlank() && text.length <= 100) { "Комментарий к уровню должен быть от 1 до 100 символов." }
@@ -690,6 +733,18 @@ class GdApi {
 
     suspend fun setLevelLike(session: AccountSession, levelId: Long, like: Boolean) = withContext(Dispatchers.IO) {
         setGdItemLike(session, itemId = levelId, type = 1, like = like, special = 0L)
+    }
+
+    /** Rates an uploaded Geometry Dash list (type 4, special must be zero). */
+    suspend fun setLevelListLike(session: AccountSession, listId: Long, like: Boolean) = withContext(Dispatchers.IO) {
+        require(listId > 0L) { "Некорректный ID списка." }
+        setGdItemLike(session, itemId = listId, type = 4, like = like, special = 0L)
+    }
+
+    /** Rates a comment belonging to a list; the parent list ID is negative in `special`. */
+    suspend fun setLevelListCommentLike(session: AccountSession, listId: Long, commentId: Long, like: Boolean) = withContext(Dispatchers.IO) {
+        require(listId > 0L && commentId > 0L) { "Некорректный ID списка или комментария." }
+        setGdItemLike(session, itemId = commentId, type = 2, like = like, special = -kotlin.math.abs(listId))
     }
 
     /** Rates a level comment. For type=2, Geometry Dash expects the parent level ID in `special`. */
